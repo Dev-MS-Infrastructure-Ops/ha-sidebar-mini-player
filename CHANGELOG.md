@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Read upcoming items directly from Music Assistant, including shared queues; retain a compatibility read and clear unavailable-action fallback.
 - Guard queue item and transfer actions against a changed queue owner.
-- Remember Device / Group / All volume views, with mapped native member controls and a group-volume read.
+- Remember Device / Group / All volume views, with mapped native member controls, MA-only group members and a group-volume read.
 - Use minimal borderless icon controls, quiet group labels and theme-aware red errors/failed presses.
 
 ## [1.4.0] - 2026-11-30

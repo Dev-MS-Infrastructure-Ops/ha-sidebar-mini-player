@@ -64,7 +64,7 @@ The player works with any integration that creates a standard Home Assistant `me
 | **Kodi** | Expected to work. Not yet confirmed. |
 | Plex, Jellyfin, Emby, LG webOS, Samsung, Roku, Squeezebox, DLNA, Denon/Marantz… | Any `media_player` entity should work. Please open an issue if one doesn't. |
 
-Players with no Home Assistant entity can't be shown. One example is the Music Assistant web player running in a browser tab.
+Player cards require a Home Assistant entity. MA-only group members, such as a web player running in a browser tab, can still appear in the expanded music card's All volume view.
 
 ## Install with HACS
 
@@ -365,7 +365,7 @@ The remote uses a circular D-pad, labeled Material icon shortcuts, channel rocke
 
 ### Expanded music volume and shared queues
 
-The expanded music card remembers Device, Group or All per browser. Device uses the mapped volume entity. Group reads `mass_queue.get_group_volume` and sends `mass_queue.set_group_volume` with the selected MA entity and a 0–100 level; mass_queue resolves its active queue owner. All lists volume-capable HA members of the active MA group, using mapped native entities where available. Players without an HA entity cannot have an individual slider here.
+The expanded music card remembers Device, Group or All per browser. Device uses the mapped volume entity. Group reads `mass_queue.get_group_volume` and sends `mass_queue.set_group_volume` with the selected MA entity and a 0–100 level; mass_queue resolves its active queue owner. All discovers the active group's members with `mass_queue/get_info` and the read-only `mass_queue.send_command` command `players/all`. It uses mapped native entities where available, and MA's `players/cmd/volume_set` / `players/cmd/volume_mute` for members without an HA entity. Those MA-only writes recheck group membership first. A failed group discovery shows an explicit red warning alongside the available HA controls.
 
 Up next reads Music Assistant's `get_queue` item list with top-level `offset` and `limit`. Older integrations fall back to mass_queue. If neither supplies items, the pane explains which actions are unavailable. Queue actions use returned item IDs and the selected MA entity's active queue, with a stale-queue guard before writes. A shared queue owner does not need its own HA entity. No Stop or grouping control is exposed.
 

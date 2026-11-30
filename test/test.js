@@ -1198,9 +1198,18 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     const p = t.sb.shadowRoot.querySelector('sidebar-mini-player'), $ = (sel) => p.shadowRoot.querySelector(sel);
     const tick = () => p.update({ ...t.hass, states: { ...t.states } }, false);
     p._selected = map.music_assistant_entity; tick();
-    const reads = []; let failItems = false, failAll = false, failGroup = false;
+    const reads = []; let failItems = false, failAll = false, failGroup = false, failMembers = false;
+    const playerIDs = { [map.music_assistant_entity]: 'shelf-id', [beam.music_assistant_entity]: 'beam-id', 'media_player.test_extra_ma': 'extra-id', 'media_player.test_no_volume': 'unsupported-id' };
+    const owner = 'web-owner-without-ha-entity';
+    const players = Object.values(playerIDs).concat([owner, 'companion-without-ha']).map((id) => ({ player_id: id, name: id, available: true, volume_level: 35, volume_muted: false, supported_features: id === 'unsupported-id' ? [] : ['volume_set', 'volume_mute'], group_members: id === owner ? Object.values(playerIDs).concat(['companion-without-ha']) : [] }));
     t.hass.callWS = async (msg) => {
-      reads.push(msg); const id = msg.service_data.entity_id;
+      reads.push(msg);
+      if (msg.type === 'mass_queue/get_info') return { player_id: playerIDs[msg.entity_id], entries: { mass_queue: 'example-correct-server' } };
+      if (msg.service === 'send_command') {
+        if (failMembers) throw Error('Group read failed');
+        return { response: { response: players } };
+      }
+      const id = msg.service_data.entity_id;
       if (failAll || msg.service === 'get_queue_items' || msg.service === 'get_group_volume' && failGroup) throw Error('Offline nullable favourite fixture');
       if (msg.service === 'get_group_volume') return { response: { volume_level: 81 } };
       if (failItems && msg.service_data.limit) throw Error('Items unavailable');
@@ -1236,9 +1245,28 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     const beforeStale = t.calls.length; t.states[map.music_assistant_entity].attributes.active_queue = 'changed-queue'; gv.dispatchEvent(new t.w.Event('change')); await sleep(5);
     check('Q5 stale group slider cannot adjust a changed owner', t.calls.length === beforeStale && gv.classList.contains('failed'));
     t.states[map.music_assistant_entity].attributes.active_queue = 'web-owner-without-ha-entity';
-    $('[data-volume-mode="all"]').click();
+    const beforeAll = t.calls.length;
+    $('[data-volume-mode="all"]').click(); await sleep(20);
     const ids = [...$('.volume-bank').children].map((x) => x.dataset.entity);
-    check('Q6 All maps native speakers, includes unmapped supported members, skips unsupported', ids.length === 3 && ids.includes(map.native_entity) && ids.includes(beam.native_entity) && ids.includes('media_player.test_extra_ma') && !ids.includes(map.music_assistant_entity));
+    check('Q6 All maps native speakers, includes unmapped supported members, skips unsupported', ids.length === 5 && ids.includes(map.native_entity) && ids.includes(beam.native_entity) && ids.includes('media_player.test_extra_ma') && !ids.includes(map.music_assistant_entity));
+    check('Q6 All discovers exact server and two MA-only members without device writes', t.calls.length === beforeAll && ids.includes('ma-player:' + owner) && ids.includes('ma-player:companion-without-ha') && reads.some((r) => r.service === 'send_command' && r.service_data.config_entry_id === 'example-correct-server' && r.service_data.command === 'players/all'));
+    const raw = $('.volume-bank [data-entity="ma-player:companion-without-ha"]'), rawVolume = raw.querySelector('input');
+    rawVolume.value = '48'; rawVolume.dispatchEvent(new t.w.Event('change')); await sleep(20);
+    let sent = JSON.parse(t.calls.at(-1)[2]);
+    check('Q6 MA-only slider uses discovered server, actual member and integer scale', t.calls.at(-1)[1] === 'send_command' && sent.config_entry_id === 'example-correct-server' && sent.command === 'players/cmd/volume_set' && sent.data.player_id === 'companion-without-ha' && sent.data.volume_level === 48);
+    raw.querySelector('button').click(); await sleep(20); sent = JSON.parse(t.calls.at(-1)[2]);
+    check('Q6 MA-only mute uses correct player and muted argument', sent.command === 'players/cmd/volume_mute' && sent.data.player_id === 'companion-without-ha' && sent.data.muted === true);
+    const memberIndex = players.findIndex((x) => x.player_id === 'companion-without-ha'), removed = players.splice(memberIndex, 1)[0], beforeRawLeave = t.calls.length;
+    rawVolume.dispatchEvent(new t.w.Event('change')); await sleep(20);
+    check('Q6 fresh group read blocks departed MA-only member in red', t.calls.length === beforeRawLeave && rawVolume.classList.contains('failed'));
+    players.push(removed);
+    const beforeRawOwner = t.calls.length; t.states[map.music_assistant_entity].attributes.active_queue = 'changed-queue'; raw.querySelector('button').click(); await sleep(10);
+    check('Q6 stale MA-only controls cannot write to a different group', t.calls.length === beforeRawOwner);
+    t.states[map.music_assistant_entity].attributes.active_queue = owner;
+    failMembers = true; $('[data-volume-mode="all"]').click(); await sleep(20); tick();
+    check('Q6 failed discovery is explicitly red and retains supported HA controls', $('.volume-error').textContent.includes('may be missing') && !!$('.volume-bank [data-entity="media_player.test_beam"]'));
+    failMembers = false; $('[data-volume-mode="all"]').click(); await sleep(20);
+    check('Q6 All retries failed discovery and removes warning', !$('.volume-error') && $('.volume-bank').children.length === 5);
     const row = $('.volume-bank [data-entity="media_player.test_beam"]'), vol = row.querySelector('input');
     vol.value = '44'; vol.dispatchEvent(new t.w.Event('change')); await sleep(5);
     check('Q6 member slider sends native fractional volume', t.calls.at(-1)[1] === 'volume_set' && JSON.parse(t.calls.at(-1)[2]).entity_id === beam.native_entity && JSON.parse(t.calls.at(-1)[2]).volume_level === .44);

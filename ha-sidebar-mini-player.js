@@ -1139,6 +1139,8 @@
           .volume-bank .volume-label { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--secondary-text-color); }
           .volume-bank .vol { margin: 0; }
           .volume-bank .vol input { min-width: 0; }
+          .volume-bank.all > [data-entity] { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 4px; align-items: center; }
+          .volume-bank.all .vol { gap: 0; }
           .volume-bank.all { max-height: min(280px, max(96px, calc(100dvh - 560px))); overflow-y: auto; overscroll-behavior: contain; }
           .pane-error, .pane-status.error, .volume-error { color: var(--error-color, #ef6c68); }
           button.failed, .pane button.failed, input.failed { color: var(--error-color, #ef6c68); background: color-mix(in srgb, var(--error-color, #ef6c68) 18%, transparent); }
@@ -1253,7 +1255,7 @@
         if (ev.target.closest(".player-picker")) { ev.stopPropagation(); return; }
         const mode = ev.target.closest("[data-volume-mode]");
         if (mode) {
-          ev.stopPropagation(); this._volumeMode = mode.dataset.volumeMode; this._groupReadAt = 0;
+          ev.stopPropagation(); this._volumeMode = mode.dataset.volumeMode; this._groupReadAt = 0; this._allReadAt = 0;
           try { localStorage.setItem("sidebar-mini-player-volume-mode", this._volumeMode); } catch (_) { /* Session choice still works. */ }
           this._render(); return;
         }
@@ -1668,9 +1670,74 @@
         const state = volumeState(member, this._hass);
         if (!available(state) || seen.has(state.entity_id) || !(Number(state.attributes.supported_features) & (FEAT_VOLUME_SET | FEAT_VOLUME_MUTE))) continue;
         seen.add(state.entity_id);
-        rows.push({ state, name: (deviceFor(member.entity_id) || {}).name || niceName(member) });
+        rows.push({ state, entity: member.entity_id, name: (deviceFor(member.entity_id) || {}).name || niceName(member) });
       }
       return rows;
+    }
+
+    async _readAllVolumes(s) {
+      const queue = s.attributes.active_queue, key = s.entity_id + "|" + queue;
+      const members = Object.values(this._hass.states).filter((x) => x.entity_id.startsWith("media_player.") && isMA(x) && sameGroup(s, x, this._hass));
+      // The registry bridge discovers the correct MA server, never a hard-coded entry or player ID.
+      this._maIdentities = this._maIdentities || new Map();
+      const identities = await Promise.all(members.map(async (m) => {
+        let info = this._maIdentities.get(m.entity_id);
+        if (!info) {
+          info = await this._hass.callWS({ type: "mass_queue/get_info", entity_id: m.entity_id });
+          if (!info.player_id || !info.entries?.mass_queue) throw new Error("Player identity unavailable");
+          info = { player_id: info.player_id, entry: info.entries.mass_queue };
+          this._maIdentities.set(m.entity_id, info);
+        }
+        return [m.entity_id, info];
+      }));
+      const selected = identities.find(([entity]) => entity === s.entity_id)?.[1];
+      if (!selected) throw new Error("Player unavailable");
+      const result = await this._response("mass_queue", "send_command", { config_entry_id: selected.entry, command: "players/all", data: {} });
+      if (!Array.isArray(result.response)) throw new Error("Group members unavailable");
+      const owner = result.response.find((p) => p.player_id === (queue || selected.player_id));
+      if (!owner) throw new Error("Group owner unavailable");
+      const ids = new Set([owner.player_id, ...(owner.group_members || [])]);
+      if (this._entity !== s.entity_id || this._hass.states[s.entity_id]?.attributes.active_queue !== queue) throw new Error("Group changed");
+      const data = { key, entry: selected.entry, identities: new Map(identities), players: result.response.filter((p) => ids.has(p.player_id)), at: Date.now() };
+      this._allVolumes = data;
+      return data;
+    }
+
+    _allVolumeMembers(s) {
+      const native = this._volumeMembers(s), data = this._allVolumes;
+      if (!data || data.key !== s.entity_id + "|" + s.attributes.active_queue) return native;
+      const rows = [], seen = new Set();
+      for (const p of data.players) {
+        if (p.available === false) continue;
+        const member = native.find((r) => data.identities.get(r.entity)?.entry === data.entry && data.identities.get(r.entity)?.player_id === p.player_id);
+        if (member) {
+          if (!seen.has(member.state.entity_id)) { rows.push(member); seen.add(member.state.entity_id); }
+          continue;
+        }
+        // Do not bypass a mapped HA entity that has just left the group or become unavailable.
+        if ([...data.identities.values()].some((i) => i.entry === data.entry && i.player_id === p.player_id)) continue;
+        const features = p.supported_features || [];
+        const supported = (features.includes("volume_set") && typeof p.volume_level === "number" ? FEAT_VOLUME_SET : 0) | (features.includes("volume_mute") ? FEAT_VOLUME_MUTE : 0);
+        if (!supported) continue;
+        rows.push({ name: p.display_name || p.name || p.player_id, ma: { player_id: p.player_id, entry: data.entry, key: data.key }, state: { entity_id: "ma-player:" + p.player_id, state: "idle", attributes: { supported_features: supported, volume_level: typeof p.volume_level === "number" ? p.volume_level / 100 : undefined, is_volume_muted: p.volume_muted === true } } });
+      }
+      return rows;
+    }
+
+    async _maVolumeControl(row, action, level, button) {
+      const s = this._hass.states[this._entity];
+      if (!s || row.ma.key !== s.entity_id + "|" + s.attributes.active_queue) { this._status("Group changed. Choose All again before adjusting volume."); this._flash(button, true); return; }
+      try {
+        // Re-read membership before an MA-only write. Opening All itself never changes a device.
+        await this._readAllVolumes(s);
+        const current = withCfg(this, () => this._allVolumeMembers(this._hass.states[this._entity])).find((r) => r.ma?.player_id === row.ma.player_id && r.ma.entry === row.ma.entry);
+        if (!current || current.ma.key !== row.ma.key || !(current.state.attributes.supported_features & (action === "volume_set" ? FEAT_VOLUME_SET : FEAT_VOLUME_MUTE))) throw new Error("Member changed");
+        const data = { player_id: row.ma.player_id };
+        if (action === "volume_set") data.volume_level = level;
+        else data.muted = !current.state.attributes.is_volume_muted;
+        this._flash(button);
+        await this._service("mass_queue", "send_command", { config_entry_id: row.ma.entry, command: "players/cmd/" + action, data }, button);
+      } catch (_) { this._status("Group member unavailable. Choose All again to refresh."); this._flash(button, true); }
     }
 
     _renderVolumeModes(s) {
@@ -1684,7 +1751,20 @@
       this._el.vol.hidden = true;
       bank.classList.toggle("all", this._volumeMode === "all");
       if (this._volumeMode === "all") {
-        this._volumeRows(this._volumeMembers(s));
+        this._volumeRows(this._allVolumeMembers(s));
+        const key = s.entity_id + "|" + s.attributes.active_queue;
+        if (this._allError === key) {
+          const error = document.createElement("p"); error.className = "volume-error pane-note"; error.role = "alert";
+          error.textContent = "Some MA members may be missing. Choose All to retry."; bank.appendChild(error);
+        }
+        if (this._allReading === key || this._allReadKey === key && Date.now() - this._allReadAt < 15000) return;
+        this._allReading = key; this._allReadKey = key; this._allReadAt = Date.now();
+        this._readAllVolumes(s).then(() => {
+          this._allError = null;
+          if (this._entity === s.entity_id && this._volumeMode === "all") withCfg(this, () => this._volumeRows(this._allVolumeMembers(this._hass.states[s.entity_id])));
+        }).catch(() => {
+          if (this._entity === s.entity_id && this._volumeMode === "all") { this._allError = key; withCfg(this, () => this._renderVolumeModes(this._hass.states[s.entity_id])); }
+        }).finally(() => { if (this._allReading === key) this._allReading = null; });
         return;
       }
       const queue = s.attributes.active_queue, key = s.entity_id + "|" + queue;
@@ -1708,17 +1788,21 @@
 
     _volumeRows(rows, queue = null) {
       const bank = this.shadowRoot.querySelector(".volume-bank");
+      bank.querySelectorAll(":scope > .volume-error").forEach((e) => e.remove());
       const signature = JSON.stringify([queue, rows.map((r) => [r.state.entity_id, r.name, Number(r.state.attributes.supported_features) & (FEAT_VOLUME_SET | FEAT_VOLUME_MUTE)])]);
       if (bank.dataset.rows !== signature) {
         bank.replaceChildren(); bank.dataset.rows = signature;
-        for (const { state, name } of rows) {
+        for (const row of rows) {
+          const { state, name } = row;
           const box = document.createElement("div"); box.dataset.entity = state.entity_id;
           const label = document.createElement("div"); label.className = "volume-label"; label.textContent = name; label.title = name; box.appendChild(label);
           const vol = document.createElement("div"); vol.className = "vol"; box.appendChild(vol);
           const mute = document.createElement("button"); mute.title = `Mute ${name}`; mute.setAttribute("aria-label", mute.title); vol.appendChild(mute);
           mute.hidden = !!queue || !(Number(state.attributes.supported_features) & FEAT_VOLUME_MUTE);
           mute.addEventListener("click", (ev) => {
-            ev.stopPropagation(); const current = this._hass.states[state.entity_id];
+            ev.stopPropagation();
+            if (row.ma) { this._maVolumeControl(row, "volume_mute", null, mute); return; }
+            const current = this._hass.states[state.entity_id];
             if (!withCfg(this, () => this._volumeMembers(this._hass.states[this._entity]).some((r) => r.state.entity_id === state.entity_id))) return;
             if (!available(current) || !(Number(current.attributes.supported_features) & FEAT_VOLUME_MUTE)) return;
             this._flash(mute); this._service("media_player", "volume_mute", { entity_id: state.entity_id, is_volume_muted: current.attributes.is_volume_muted !== true }, mute);
@@ -1733,6 +1817,8 @@
               if (this._entity !== state.entity_id || this._hass.states[state.entity_id]?.attributes.active_queue !== queue) { this._status("Group changed. Choose Group again before adjusting volume."); this._flash(input, true); return; }
               if (this._groupVolume) this._groupVolume.value = level;
               this._service("mass_queue", "set_group_volume", { entity: state.entity_id, volume_level: level }, input);
+            } else if (row.ma) {
+              this._maVolumeControl(row, "volume_set", level, input);
             } else {
               const current = this._hass.states[state.entity_id];
               if (!withCfg(this, () => this._volumeMembers(this._hass.states[this._entity]).some((r) => r.state.entity_id === state.entity_id))) return;
