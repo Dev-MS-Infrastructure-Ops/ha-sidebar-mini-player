@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-11-30
+
+- Read upcoming items directly from Music Assistant, including shared queues; retain a compatibility read and clear unavailable-action fallback.
+- Guard queue item and transfer actions against a changed queue owner.
+- Remember Device / Group / All volume views, with mapped native member controls and a group-volume read.
+- Use minimal borderless icon controls, quiet group labels and theme-aware red errors/failed presses.
+
 ## [1.4.0] - 2026-11-30
 
 - Compact circular icon remote, channel rocker, app chooser, press feedback and chevron collapse.

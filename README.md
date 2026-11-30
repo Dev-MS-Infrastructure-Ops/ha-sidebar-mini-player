@@ -81,7 +81,7 @@ Add this to `configuration.yaml`:
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.0
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.1
 ```
 
 Restart Home Assistant, then refresh your browser. In the companion app, reset the frontend cache: see [Mobile](#mobile-and-the-ios-companion-app).
@@ -103,10 +103,10 @@ You can use both routes at once. The module notices it's already loaded and the 
    ```yaml
    frontend:
      extra_module_url:
-       - /local/ha-sidebar-mini-player.js?v=1.4.0
+       - /local/ha-sidebar-mini-player.js?v=1.4.1
    ```
 
-   Or add `/local/ha-sidebar-mini-player.js?v=1.4.0` as a dashboard resource (JavaScript module).
+   Or add `/local/ha-sidebar-mini-player.js?v=1.4.1` as a dashboard resource (JavaScript module).
 4. Restart Home Assistant and refresh the browser.
 
 **Uninstall:** remove the line or resource, restart, refresh, and delete the file. The player creates no entities, helpers or storage in Home Assistant.
@@ -129,7 +129,7 @@ window.sidebarMiniPlayerConfig = {
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.0
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.1
     - /local/sidebar-mini-player-config.js?v=1
 ```
 
@@ -362,3 +362,11 @@ The music card shows HA's MA group membership and excludes group members, shared
 A speaker mapping can set `remote_target: "media_player.example_tv"` to expose the remote belonging to that native TV mapping, without routing the speaker's music transport to the TV. Its Remote entry remains available while the TV is idle/off. The TV mapping should remain pinned.
 
 The remote uses a circular D-pad, labeled Material icon shortcuts, channel rocker, compact app chooser and wake/sleep icons. Successful presses flash without a status row; errors remain visible. App commands and keyboard retain their source/focus guards. Additional icons are from [Pictogrammers Material Design Icons](https://github.com/Templarian/MaterialDesign) under [Apache-2.0](https://github.com/Templarian/MaterialDesign/blob/master/LICENSE).
+
+### Expanded music volume and shared queues
+
+The expanded music card remembers Device, Group or All per browser. Device uses the mapped volume entity. Group reads `mass_queue.get_group_volume` and sends `mass_queue.set_group_volume` with the selected MA entity and a 0–100 level; mass_queue resolves its active queue owner. All lists volume-capable HA members of the active MA group, using mapped native entities where available. Players without an HA entity cannot have an individual slider here.
+
+Up next reads Music Assistant's `get_queue` item list with top-level `offset` and `limit`. Older integrations fall back to mass_queue. If neither supplies items, the pane explains which actions are unavailable. Queue actions use returned item IDs and the selected MA entity's active queue, with a stale-queue guard before writes. A shared queue owner does not need its own HA entity. No Stop or grouping control is exposed.
+
+Buttons use accessible icon labels and tooltips. Failures use Home Assistant's error colour, with light/dark red fallbacks.

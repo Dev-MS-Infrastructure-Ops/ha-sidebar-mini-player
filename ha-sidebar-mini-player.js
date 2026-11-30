@@ -116,7 +116,7 @@
 
   /** Custom element tag + version (keep VERSION in sync with package.json and CHANGELOG.md). */
   const TAG = "sidebar-mini-player";
-  const VERSION = "1.4.0";
+  const VERSION = "1.4.1";
 
   // Loaded twice (e.g. extra_module_url AND a dashboard resource, or two
   // different URLs) -> the second copy does nothing.
@@ -662,6 +662,12 @@
     volOff: "M12,4L9.91,6.09L12,8.18M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L16.25,17.53C15.58,18.04 14.83,18.46 14,18.7V20.77C15.38,20.45 16.63,19.82 17.68,18.96L19.73,21L21,19.73L12,10.73M19,12C19,12.94 18.8,13.82 18.46,14.64L19.97,16.15C20.62,14.91 21,13.5 21,12C21,7.72 18,4.14 14,3.23V5.29C16.89,6.15 19,8.83 19,12M16.5,12C16.5,10.23 15.5,8.71 14,7.97V10.18L16.45,12.63C16.5,12.43 16.5,12.21 16.5,12Z",
     tv: "M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z",
     close: "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z", // dismiss "x"
+    queue: "M3,10H13V12H3V10M3,6H13V8H3V6M3,14H13V16H3V14M15,6V18L23,12L15,6Z",
+    playlist: "M3,6H15V8H3V6M3,10H15V12H3V10M3,14H11V16H3V14M17,10V16.18C16.69,16.07 16.35,16 16,16A3,3 0 0,0 13,19A3,3 0 0,0 16,22A3,3 0 0,0 19,19V12H22V10H17Z",
+    refresh: "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
+    add: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
+    remove: "M9,3V4H4V6H5V19A2,2 0 0,0 7,21H17A2,2 0 0,0 19,19V6H20V4H15V3H9M7,6H17V19H7V6M9,8V17H11V8H9M13,8V17H15V8H13Z",
+    move: "M16,3L20,7L16,11V8H4V6H16V3M8,13V16H20V18H8V21L4,17L8,13Z",
     music: "M12,3V12.26C11.5,12.09 11,12 10.5,12C8,12 6,14 6,16.5C6,19 8,21 10.5,21C13,21 15,19 15,16.5V6H19V3H12Z",
   };
   const svg = (path) =>
@@ -724,6 +730,8 @@
       this._hass = null;
       this._musicPlayer = null;
       try { this._musicPlayer = localStorage.getItem("sidebar-mini-player-music-player"); } catch (_) { /* Browser storage is optional. */ }
+      this._volumeMode = "device";
+      try { const mode = localStorage.getItem("sidebar-mini-player-volume-mode"); if (["device", "group", "all"].includes(mode)) this._volumeMode = mode; } catch (_) { /* Session choice still works. */ }
       this._selected = null;   // entity_id the user clicked to focus (null = auto: most recent playing)
       this._lastPic = null;    // avoid resetting <img src> every tick
       this._collapsed = false;
@@ -1079,6 +1087,66 @@
           .music-group { margin: 5px 0; font-size: 10px; line-height: 1.4; color: var(--secondary-text-color); overflow-wrap: anywhere; }
           :host([collapsed]) .player-picker, :host([collapsed]) .music-group { display: none; }
 
+          /* Quiet controls: one accent, no button boxes, consistent 32px targets. */
+          button, .controls button.mode, .vol button, .pane button, .pane button.pane-close,
+          .pane button.icon-button, .tools button, .remote-entry, .controls .remote-entry {
+            box-sizing: border-box; min-width: 32px; min-height: 32px; height: 32px; padding: 0;
+            border: 0; border-radius: 8px; background: transparent; box-shadow: none;
+            color: var(--secondary-text-color, currentColor); font: inherit; font-size: 12px;
+          }
+          button { width: 32px; }
+          button.more, .pane .keyboard .pane-actions button { width: auto; padding: 0 8px; }
+          .vol button { flex-basis: 32px; }
+          button:hover, .pane button:hover, .tools button:hover, .remote-entry:hover {
+            background: color-mix(in srgb, currentColor 9%, transparent);
+          }
+          button:focus-visible { outline: 2px solid var(--smp-accent); }
+          button.pp, button.on, .controls button.mode.on, button[aria-expanded="true"], button[aria-pressed="true"] { color: var(--smp-accent); }
+          button[aria-expanded="true"], button[aria-pressed="true"] { background: color-mix(in srgb, var(--smp-accent) 10%, transparent); }
+          .tools { gap: 4px; margin: 2px 0; justify-content: center; }
+          .tools button { width: 36px; }
+          .tools button svg, .pane button svg, .remote-entry svg { width: 20px; height: 20px; }
+          .pane { border: 0; padding-top: 2px; margin-top: 2px; }
+          .pane-item + .pane-item { border: 0; }
+          .details:not(.remote-pane) .pane > .pane-actions { display: none; }
+          .pane-footer { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+          .pane-footer select { flex: 1; min-width: 0; width: 0; height: 32px; }
+          .pane-list { max-height: min(220px, max(96px, calc(100dvh - 620px))); }
+          .all-volumes .pane-list { max-height: 112px; }
+          .pane-item { padding: 6px 0; }
+          .pane-item > span { color: var(--secondary-text-color); }
+          .pane-actions { gap: 4px; margin-top: 2px; }
+          .pane .pane-actions button { width: 32px; }
+          .pane select, .pane input { border: 0; background: color-mix(in srgb, currentColor 6%, transparent); border-radius: 6px; }
+          .remote-toolbar .icon-button { background: transparent; }
+          .dpad { border: 1px solid var(--divider-color, gray); background: transparent; box-shadow: none; }
+          .pane .dpad .dpad-ok { background: transparent; box-shadow: none; }
+          .remote-extra { border: 0; overflow: visible; }
+          .pane .remote-extra button, .pane .remote-extra button + button { border: 0; border-radius: 8px; }
+          .pane .dpad button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+          .pane button:active, .pane button.pressed, button.pressed {
+            background: color-mix(in srgb, var(--smp-accent) 16%, transparent); color: var(--smp-accent);
+          }
+          .player-picker summary { border: 0; min-height: 32px; }
+          .picker-caption { display: none; }
+          .player-picker summary { grid-template-columns: minmax(0, 1fr) 16px; }
+          .picker-name { max-width: none; }
+          .player-options button[aria-pressed="true"] { color: var(--smp-accent); box-shadow: none; background: color-mix(in srgb, var(--smp-accent) 10%, transparent); }
+          .music-group { margin: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .volume-modes { display: flex; justify-content: center; gap: 4px; margin-top: 4px; }
+          .volume-modes button { width: auto; min-width: 54px; padding: 0 6px; }
+          .volume-bank { margin-top: 2px; }
+          .volume-bank .volume-label { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--secondary-text-color); }
+          .volume-bank .vol { margin: 0; }
+          .volume-bank .vol input { min-width: 0; }
+          .volume-bank.all { max-height: min(280px, max(96px, calc(100dvh - 560px))); overflow-y: auto; overscroll-behavior: contain; }
+          .pane-error, .pane-status.error, .volume-error { color: var(--error-color, #ef6c68); }
+          button.failed, .pane button.failed, input.failed { color: var(--error-color, #ef6c68); background: color-mix(in srgb, var(--error-color, #ef6c68) 18%, transparent); }
+          @media (prefers-color-scheme: light) {
+            .pane-error, .pane-status.error, .volume-error, button.failed, .pane button.failed, input.failed { color: var(--error-color, #b3261e); }
+          }
+          :host([collapsed]) .volume-modes, :host([collapsed]) .volume-bank { display: none; }
+
         </style>
         <div class="stack" hidden>
           <button class="more" data-act="more" hidden></button>
@@ -1102,7 +1170,7 @@
             </div>
           </div>
           <div class="controls">
-            <button class="remote-entry" data-pane="remote" hidden aria-expanded="false">Remote</button>
+            <button class="remote-entry" data-pane="remote" hidden aria-expanded="false" title="TV remote" aria-label="TV remote">${svg(ICON.remote)}</button>
             ${SHUFFLE_BTN}
             <button data-act="prev" title="Previous">${svg(ICON.prev)}</button>
             <button class="pp" data-act="playpause" title="Play/Pause"></button>
@@ -1112,12 +1180,14 @@
           <div class="bar" hidden><div></div></div>
           <p class="music-group" hidden></p>
           <div class="tools" hidden>
-            <button data-pane="remote" aria-expanded="false">Remote</button>
-            <button data-pane="queue" aria-expanded="false">Up next</button>
-            <button data-pane="playlists" aria-expanded="false">Playlists</button>
+            <button data-pane="remote" aria-expanded="false" title="TV remote" aria-label="TV remote">${svg(ICON.remote)}</button>
+            <button data-pane="queue" aria-expanded="false" aria-label="Up next" title="Up next">${svg(ICON.queue)}</button>
+            <button data-pane="playlists" aria-expanded="false" aria-label="Playlists" title="Playlists">${svg(ICON.playlist)}</button>
           </div>
           <div class="details" hidden></div>
           <p class="pane-status" role="status" aria-live="polite"></p>
+          <div class="volume-modes" hidden aria-label="Volume controls"><button data-volume-mode="device" aria-pressed="true">Device</button><button data-volume-mode="group" aria-pressed="false">Group</button><button data-volume-mode="all" aria-pressed="false">All</button></div>
+          <div class="volume-bank" hidden></div>
           <div class="vol" hidden>
             <button class="mute" data-act="mute" title="Mute"></button>
             <input type="range" min="0" max="100" step="1" aria-label="Volume" title="Volume">
@@ -1181,7 +1251,15 @@
           return;
         }
         if (ev.target.closest(".player-picker")) { ev.stopPropagation(); return; }
+        const mode = ev.target.closest("[data-volume-mode]");
+        if (mode) {
+          ev.stopPropagation(); this._volumeMode = mode.dataset.volumeMode; this._groupReadAt = 0;
+          try { localStorage.setItem("sidebar-mini-player-volume-mode", this._volumeMode); } catch (_) { /* Session choice still works. */ }
+          this._render(); return;
+        }
+        if (ev.target.closest(".volume-bank")) { ev.stopPropagation(); return; }
         const pressed = ev.target.closest("button");
+        this._pressedButton = pressed;
         if (pressed && !pressed.disabled) this._flash(pressed);
         const paneButton = ev.target.closest("[data-pane]");
         const detailButton = ev.target.closest("[data-detail], [data-command]");
@@ -1443,8 +1521,7 @@
         const hass = this._hass, id = this._volEntity;
         if (!hass || !id) return;
         const level = Math.max(0, Math.min(100, Number(sl.value))) / 100;
-        hass.callService("media_player", "volume_set", { entity_id: id, volume_level: level })
-          .catch((err) => console.warn(`[${TAG}] volume_set failed`, err));
+        this._service("media_player", "volume_set", { entity_id: id, volume_level: level }, sl);
         hold();
       };
       sl.addEventListener("input", () => {
@@ -1579,7 +1656,102 @@
       if (members.length > 1) {
         group.hidden = false;
         const names = members.map((x) => (deviceFor(x.entity_id) || {}).name || niceName(x));
-        group.textContent = "Group: " + names.join(" · "); group.title = group.textContent;
+        group.textContent = names.join(" · "); group.title = group.textContent;
+      }
+    }
+
+    _volumeMembers(s) {
+      const seen = new Set(), rows = [];
+      if (!s) return rows;
+      for (const member of Object.values(this._hass.states)) {
+        if (!member.entity_id.startsWith("media_player.") || !isMA(member) || !sameGroup(s, member, this._hass)) continue;
+        const state = volumeState(member, this._hass);
+        if (!available(state) || seen.has(state.entity_id) || !(Number(state.attributes.supported_features) & (FEAT_VOLUME_SET | FEAT_VOLUME_MUTE))) continue;
+        seen.add(state.entity_id);
+        rows.push({ state, name: (deviceFor(member.entity_id) || {}).name || niceName(member) });
+      }
+      return rows;
+    }
+
+    _renderVolumeModes(s) {
+      const root = this.shadowRoot, modes = root.querySelector(".volume-modes"), bank = root.querySelector(".volume-bank");
+      modes.hidden = !CFG.show_volume || !pickedMusic(s);
+      bank.hidden = modes.hidden || this._volumeMode === "device";
+      this._el.wrap.classList.toggle("all-volumes", !modes.hidden && this._volumeMode === "all");
+      if (modes.hidden) return;
+      modes.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.volumeMode === this._volumeMode)));
+      if (bank.hidden) return;
+      this._el.vol.hidden = true;
+      bank.classList.toggle("all", this._volumeMode === "all");
+      if (this._volumeMode === "all") {
+        this._volumeRows(this._volumeMembers(s));
+        return;
+      }
+      const queue = s.attributes.active_queue, key = s.entity_id + "|" + queue;
+      if (!queue) { bank.textContent = "No active music group."; bank.dataset.rows = ""; return; }
+      if (this._groupVolume && this._groupVolume.key === key) this._volumeRows([{ name: "Group volume", state: { entity_id: s.entity_id, attributes: { volume_level: this._groupVolume.value / 100, supported_features: FEAT_VOLUME_SET } } }], queue);
+      else if (bank.dataset.rows !== "error:" + key && bank.dataset.rows !== "loading:" + key) { bank.textContent = "Loading group volume…"; bank.dataset.rows = "loading:" + key; }
+      if (this._groupReading === key || this._groupReadKey === key && Date.now() - this._groupReadAt < 15000) return;
+      this._groupReading = key; this._groupReadKey = key; this._groupReadAt = Date.now();
+      this._response("mass_queue", "get_group_volume", { entity: s.entity_id }).then((r) => {
+        if (typeof r.volume_level !== "number" || !Number.isFinite(r.volume_level)) throw new Error("Volume unavailable");
+        if (this._entity !== s.entity_id || this._hass.states[s.entity_id]?.attributes.active_queue !== queue) return;
+        this._groupVolume = { key, value: Math.max(0, Math.min(100, r.volume_level)) };
+        if (this._volumeMode === "group") this._volumeRows([{ name: "Group volume", state: { entity_id: s.entity_id, attributes: { volume_level: this._groupVolume.value / 100, supported_features: FEAT_VOLUME_SET } } }], queue);
+      }).catch(() => {
+        if (this._entity === s.entity_id && this._volumeMode === "group" && this._hass.states[s.entity_id]?.attributes.active_queue === queue) {
+          bank.replaceChildren(); bank.dataset.rows = "error:" + key;
+          const error = document.createElement("p"); error.className = "volume-error pane-note"; error.role = "alert"; error.textContent = "Group volume unavailable. Choose Device or All."; bank.appendChild(error);
+        }
+      }).finally(() => { if (this._groupReading === key) this._groupReading = null; });
+    }
+
+    _volumeRows(rows, queue = null) {
+      const bank = this.shadowRoot.querySelector(".volume-bank");
+      const signature = JSON.stringify([queue, rows.map((r) => [r.state.entity_id, r.name, Number(r.state.attributes.supported_features) & (FEAT_VOLUME_SET | FEAT_VOLUME_MUTE)])]);
+      if (bank.dataset.rows !== signature) {
+        bank.replaceChildren(); bank.dataset.rows = signature;
+        for (const { state, name } of rows) {
+          const box = document.createElement("div"); box.dataset.entity = state.entity_id;
+          const label = document.createElement("div"); label.className = "volume-label"; label.textContent = name; label.title = name; box.appendChild(label);
+          const vol = document.createElement("div"); vol.className = "vol"; box.appendChild(vol);
+          const mute = document.createElement("button"); mute.title = `Mute ${name}`; mute.setAttribute("aria-label", mute.title); vol.appendChild(mute);
+          mute.hidden = !!queue || !(Number(state.attributes.supported_features) & FEAT_VOLUME_MUTE);
+          mute.addEventListener("click", (ev) => {
+            ev.stopPropagation(); const current = this._hass.states[state.entity_id];
+            if (!withCfg(this, () => this._volumeMembers(this._hass.states[this._entity]).some((r) => r.state.entity_id === state.entity_id))) return;
+            if (!available(current) || !(Number(current.attributes.supported_features) & FEAT_VOLUME_MUTE)) return;
+            this._flash(mute); this._service("media_player", "volume_mute", { entity_id: state.entity_id, is_volume_muted: current.attributes.is_volume_muted !== true }, mute);
+          });
+          const input = document.createElement("input"); input.type = "range"; input.min = "0"; input.max = "100"; input.step = "1";
+          input.setAttribute("aria-label", name + " volume"); input.hidden = !(Number(state.attributes.supported_features) & FEAT_VOLUME_SET); vol.appendChild(input);
+          input.addEventListener("input", () => { input.style.setProperty("--smp-fill", input.value + "%"); box.dataset.hold = String(Date.now() + VOLUME_HOLD_MS); });
+          input.addEventListener("change", () => {
+            const level = Math.max(0, Math.min(100, Number(input.value)));
+            if (queue) {
+              // mass_queue resolves active_queue, not the selected member's player ID.
+              if (this._entity !== state.entity_id || this._hass.states[state.entity_id]?.attributes.active_queue !== queue) { this._status("Group changed. Choose Group again before adjusting volume."); this._flash(input, true); return; }
+              if (this._groupVolume) this._groupVolume.value = level;
+              this._service("mass_queue", "set_group_volume", { entity: state.entity_id, volume_level: level }, input);
+            } else {
+              const current = this._hass.states[state.entity_id];
+              if (!withCfg(this, () => this._volumeMembers(this._hass.states[this._entity]).some((r) => r.state.entity_id === state.entity_id))) return;
+              if (!available(current) || !(Number(current.attributes.supported_features) & FEAT_VOLUME_SET)) return;
+              this._service("media_player", "volume_set", { entity_id: state.entity_id, volume_level: level / 100 }, input);
+            }
+          });
+          for (const event of ["pointerdown", "touchstart", "mousedown", "click"]) input.addEventListener(event, (ev) => ev.stopPropagation());
+          bank.appendChild(box);
+        }
+        if (!rows.length) { const p = document.createElement("p"); p.className = "pane-note"; p.textContent = "No group members support volume."; bank.appendChild(p); }
+      }
+      for (const { state, name } of rows) {
+        const box = [...bank.children].find((x) => x.dataset.entity === state.entity_id);
+        const input = box.querySelector("input"), mute = box.querySelector("button");
+        if (Date.now() >= Number(box.dataset.hold || 0) && typeof state.attributes.volume_level === "number") input.value = String(Math.round(state.attributes.volume_level * 100));
+        input.style.setProperty("--smp-fill", input.value + "%"); input.title = `${name}: ${input.value}%`;
+        const muted = state.attributes.is_volume_muted === true;
+        mute.innerHTML = svg(muted ? ICON.volOff : ICON.volHigh); mute.title = `${muted ? "Unmute" : "Mute"} ${name}`; mute.setAttribute("aria-label", mute.title);
       }
     }
 
@@ -1662,6 +1834,7 @@
       }
       this._renderTransport(e.wrap, s);
       this._renderDetails(s);
+      this._renderVolumeModes(s);
 
       // Progress bar
       const pos = currentPosition(s);
@@ -1784,13 +1957,13 @@
         <div class="mrow">
           <div class="art"><img alt="" hidden draggable="false"><span class="ph"></span></div>
           <div class="mtext"><div class="title"></div><div class="app" hidden></div><div class="spk"></div></div>
-          <button class="remote-entry" data-pane="remote" hidden aria-expanded="false">Remote</button>
+          <button class="remote-entry" data-pane="remote" hidden aria-expanded="false" title="TV remote" aria-label="TV remote">${svg(ICON.remote)}</button>
           <button class="mpp" data-act="playpause" title="Play/Pause"></button>
         </div>
         <div class="extra">
           <div class="artist"></div>
           <div class="controls">
-            <button class="remote-entry" data-pane="remote" hidden aria-expanded="false">Remote</button>
+            <button class="remote-entry" data-pane="remote" hidden aria-expanded="false" title="TV remote" aria-label="TV remote">${svg(ICON.remote)}</button>
             ${SHUFFLE_BTN}
             <button data-act="prev" title="Previous">${svg(ICON.prev)}</button>
             <button class="pp" data-act="playpause" title="Play/Pause"></button>
@@ -1866,9 +2039,20 @@
         entry: m.music_assistant_config_entry_id || CFG.music_assistant_config_entry_id };
     }
 
-    _status(message = "") { this.shadowRoot.querySelector(".pane-status").textContent = message; }
+    _status(message = "", error = true) {
+      const status = this.shadowRoot.querySelector(".pane-status");
+      status.textContent = message; status.classList.toggle("error", !!message && error);
+    }
 
-    _flash(button) {
+    _paneError(content, message) {
+      content.replaceChildren();
+      const error = document.createElement("p"); error.className = "pane-error"; error.role = "alert"; error.textContent = message;
+      content.appendChild(error); this._detailButton(content, "Retry", "refresh");
+    }
+
+    _flash(button, failed = false) {
+      if (!button) return;
+      if (failed) { button.classList.add("failed"); setTimeout(() => button.classList.remove("failed"), 900); return; }
       button.classList.remove("pressed");
       void button.offsetWidth;
       button.classList.add("pressed");
@@ -1876,13 +2060,14 @@
     }
 
     /** All device writes require a button/slider gesture. Reads use callWS responses. */
-    async _service(domain, service, data) {
+    async _service(domain, service, data, button = this._pressedButton) {
       try {
         await this._hass.callService(domain, service, data);
         this._status();
         return true;
       } catch (err) {
         this._status("Action failed. Check the connection and try again.");
+        this._flash(button, true);
         return false;
       }
     }
@@ -1925,7 +2110,7 @@
         details.replaceChildren(); this._status();
         if (this._panel) {
           details.innerHTML = `<section class="pane"><div class="pane-actions"><h3></h3><button data-detail="close" class="pane-close" title="Collapse controls" aria-label="Collapse controls">${svg(ICON.up)}</button></div><div class="pane-content"></div></section>`;
-          details.querySelector("h3").textContent = { remote: "TV remote", queue: "Up next", playlists: "Playlists" }[this._panel];
+          details.querySelector("h3").textContent = this._panel === "remote" ? "TV remote" : "";
           if (this._panel === "remote") this._buildRemote();
           else this._loadPane();
         }
@@ -2012,12 +2197,12 @@
       const { ma, entry } = this._context(), pane = this._panel, key = this._panelKey, request = ++this._request;
       const content = this.shadowRoot.querySelector(".pane-content");
       this._lastRead = Date.now();
-      if (!available(ma)) { content.textContent = "Music Assistant player unavailable."; return; }
+      if (!available(ma)) { this._paneError(content, "Music Assistant player unavailable."); return; }
       if (pane === "queue" && !queueActive(ma)) {
         content.textContent = "An external app is playing. Its programme cannot be reordered or transferred as music.";
         return;
       }
-      if (pane === "playlists" && !entry) { content.textContent = "Set the Music Assistant config entry to load playlists."; return; }
+      if (pane === "playlists" && !entry) { this._paneError(content, "Set the Music Assistant config entry to load playlists."); return; }
       this._reading = true;
       content.setAttribute("aria-busy", "true");
       if (!content.children.length) content.textContent = "Loading…";
@@ -2035,13 +2220,39 @@
           if (!queue) throw new Error("Queue missing");
           if (!current()) return;
           const offset = queue.current_index == null ? 0 : queue.current_index + 1;
-          const data = await this._response("mass_queue", "get_queue_items", { entity: ma.entity_id, offset, limit: 30 });
-          if (current()) withCfg(this, () => this._showQueue(content, data[ma.entity_id] || [], queue));
+          // Native MA reads avoid mass_queue's strict favorite:boolean item formatter.
+          // The queue can belong to a web player without any HA entity of its own.
+          let full;
+          try { full = await this._response("music_assistant", "get_queue", { entity_id: ma.entity_id, offset, limit: 30 }); }
+          catch (_) { /* Older HA schemas may reject item pagination. */ }
+          if (!current()) return;
+          const result = full && full[ma.entity_id] || queue;
+          if (result.queue_id && result.queue_id !== ma.attributes.active_queue) throw new Error("Queue changed");
+          let items = full && full[ma.entity_id] && full[ma.entity_id].queue_items;
+          if (!Array.isArray(items)) {
+            // Older HA releases expose queue metadata only.
+            const data = await this._response("mass_queue", "get_queue_items", { entity: ma.entity_id, offset, limit: 30 });
+            items = data[ma.entity_id];
+          }
+          if (!Array.isArray(items)) throw new Error("Queue items unavailable");
+          if (current()) withCfg(this, () => {
+            this._queueBinding = { entity: ma.entity_id, queue: result.queue_id || ma.attributes.active_queue, items: new Set(items.map((x) => x.queue_item_id)) };
+            this._showQueue(content, items, result);
+          });
         }
       } catch (err) {
         if (current()) {
-          content.textContent = "Could not load this pane. Check Music Assistant and mass_queue, then retry.";
-          const retry = document.createElement("button"); retry.dataset.detail = "refresh"; retry.textContent = "Retry"; content.appendChild(retry);
+          this._queueBinding = null;
+          if (pane === "queue") {
+            // Metadata remains useful when neither item reader is available.
+            try {
+              const info = await this._response("music_assistant", "get_queue", { entity_id: ma.entity_id });
+              if (current()) {
+                const queue = info[ma.entity_id];
+                this._paneError(content, `Queue: ${queue.name || "Music Assistant"}. ${queue.items || 0} items. Item list unavailable; reorder, Play next, Play, Remove and Move music are unavailable here. Retry or open Music Assistant.`);
+              }
+            } catch (_) { if (current()) this._paneError(content, "Could not load the queue. Retry or open Music Assistant."); }
+          } else this._paneError(content, "Could not load playlists. Retry or open Music Assistant.");
         }
       } finally {
         if (current()) { this._reading = false; this._lastRead = Date.now(); content.removeAttribute("aria-busy"); }
@@ -2057,7 +2268,11 @@
     }
 
     _detailButton(parent, label, action, value, valueKey) {
-      const b = document.createElement("button"); b.textContent = label; b.dataset.detail = action;
+      const b = document.createElement("button"); b.dataset.detail = action;
+      const icon = ({ "Retry": "refresh", "Refresh": "refresh", "Play now": "play", "Play next": "next", "Add to queue": "add", "↑": "up", "↓": "down", "Next": "next", "Play": "play", "Remove": "remove", "Move music": "move" })[label];
+      if (icon) b.innerHTML = svg(ICON[icon]); else b.textContent = label;
+      const name = ({ "↑": "Move up", "↓": "Move down", "Next": "Play next" })[label] || label;
+      b.title = name; b.setAttribute("aria-label", name);
       if (valueKey) b.dataset[valueKey] = value;
       parent.appendChild(b); return b;
     }
@@ -2083,28 +2298,32 @@
     _showQueue(content, items, queue) {
       content.replaceChildren();
       const note = document.createElement("p"); note.className = "pane-note";
-      note.textContent = items.length ? "Next 30 items at most. Move up/down keeps the current track playing." : "Nothing up next.";
+      note.textContent = items.length ? (queue.name ? queue.name + " · Up next" : "Up next") : "Nothing up next.";
       content.appendChild(note);
       const list = document.createElement("div"); list.className = "pane-list"; content.appendChild(list);
       for (const [index, item] of items.entries()) {
-        const actions = this._item(list, item.media_title || item.name || "Untitled track", item.media_artist || "");
+        const media = item.media_item || {};
+        const title = item.media_title || media.name || item.name || "Untitled track";
+        const artist = item.media_artist || (media.artists || []).map((x) => x.name).filter(Boolean).join(", ");
+        const actions = this._item(list, title, artist);
         for (const [label, action] of [["↑", "move_queue_item_up"], ["↓", "move_queue_item_down"], ["Next", "move_queue_item_next"], ["Play", "play_queue_item"], ["Remove", "remove_queue_item"]]) {
           const b = this._detailButton(actions, label, "queue-item", item.queue_item_id, "item"); b.dataset.service = action;
           b.setAttribute("aria-label", `${({ "↑": "Move up", "↓": "Move down" })[label] || label} ${item.media_title || item.name || "track"}`);
           b.disabled = !item.queue_item_id || (action === "move_queue_item_up" && index === 0) || (action === "move_queue_item_down" && index === items.length - 1);
         }
       }
-      this._detailButton(content, "Refresh", "refresh");
-      const { ma } = this._context(), label = document.createElement("label"); label.textContent = "Move music to";
+      const footer = document.createElement("div"); footer.className = "pane-footer"; content.appendChild(footer);
+      this._detailButton(footer, "Refresh", "refresh");
+      const { ma } = this._context();
       const select = document.createElement("select"); select.className = "transfer"; select.setAttribute("aria-label", "Move music to speaker");
       const empty = document.createElement("option"); empty.value = ""; empty.textContent = "Choose speaker"; select.appendChild(empty);
       for (const dest of Object.values(this._hass.states).filter((x) => x.entity_id.startsWith("media_player.") && isMA(x) && available(x) && !sameGroup(ma, x, this._hass) && !(deviceFor(x.entity_id) || {}).remote_entity && x.attributes.mass_player_type !== "group" && allowed(x.entity_id))) {
         const o = document.createElement("option"); o.value = dest.entity_id; o.textContent = niceName(dest); select.appendChild(o);
       }
-      label.appendChild(select); content.appendChild(label);
-      const move = this._detailButton(content, "Move music", "transfer"); move.disabled = !queue.items || select.options.length < 2;
-      const warning = document.createElement("p"); warning.className = "pane-note";
-      warning.textContent = "Moves this queue and replaces playback on the destination. Does not create a speaker group."; content.appendChild(warning);
+      footer.appendChild(select);
+      const move = this._detailButton(footer, "Move music", "transfer"); move.disabled = !queue.items || select.options.length < 2;
+      move.title = "Move music: replaces playback on the destination; does not create a group.";
+      move.setAttribute("aria-label", move.title);
     }
 
     async _detailAction(button) {
@@ -2138,16 +2357,19 @@
         domain = "music_assistant"; service = "play_media";
         data = { entity_id: ma.entity_id, media_id: button.dataset.uri, media_type: "playlist", enqueue: button.dataset.enqueue };
       } else if (act === "queue-item") {
+        const binding = this._queueBinding;
+        if (!binding || binding.entity !== ma?.entity_id || binding.queue !== ma.attributes.active_queue || !binding.items.has(button.dataset.item)) { this._status("Queue changed. Refresh Up next before using this item."); this._flash(button, true); return; }
         if (!available(ma) || !queueActive(ma) || !button.dataset.item || !["move_queue_item_up", "move_queue_item_down", "move_queue_item_next", "play_queue_item", "remove_queue_item"].includes(button.dataset.service)) return;
         domain = "mass_queue"; service = button.dataset.service; data = { entity: ma.entity_id, queue_item_id: button.dataset.item };
       } else if (act === "transfer") {
+        if (!this._queueBinding || this._queueBinding.entity !== ma?.entity_id || this._queueBinding.queue !== ma.attributes.active_queue) { this._status("Queue changed. Refresh Up next before moving music."); this._flash(button, true); return; }
         const id = this.shadowRoot.querySelector(".transfer").value, dest = this._hass.states[id];
         if (!available(ma) || !queueActive(ma) || !available(dest) || !isMA(dest) || sameGroup(ma, dest, this._hass) || (deviceFor(id) || {}).remote_entity || dest.attributes.mass_player_type === "group" || !allowed(id)) return;
         domain = "music_assistant"; service = "transfer_queue"; data = { entity_id: id, source_player: ma.entity_id };
       } else return;
       const key = this._panelKey;
       this._busy = true; button.disabled = true; this._flash(button);
-      const ok = await this._service(domain, service, data);
+      const ok = await this._service(domain, service, data, button);
       if (key !== this._panelKey) return;
       this._busy = false; button.disabled = false;
       if (ok && act === "type") this.shadowRoot.querySelector(".keyboard input").value = "";

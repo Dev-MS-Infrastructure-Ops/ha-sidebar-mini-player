@@ -174,7 +174,7 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
   await sleep(1100);
   const R = p.shadowRoot;
   const focusKids = [...R.querySelector(".focus").children].map((c) => c.className).filter((c) => c !== "dismiss"); // ignore the hover "x" (absolutely positioned)
-  check("L1 focused card order: controls, collapsible panes, volume", focusKids.join(",") === "player-picker,row,controls,bar,music-group,tools,details,pane-status,vol", focusKids.join(","));
+  check("L1 focused card order: controls, collapsible panes, volume", focusKids.join(",") === "player-picker,row,controls,bar,music-group,tools,details,pane-status,volume-modes,volume-bank,vol", focusKids.join(","));
   check("L1 no pagination (no .dots/.cycle)", !R.querySelector(".dots, .cycle"));
   let minis = [...R.querySelectorAll(".mini")];
   check("L1 one collapsed card above focus (kitchen_2)", minis.length === 1 && minis[0].dataset.entity === "media_player.kitchen_2" && !R.querySelector(".stack").hidden);
@@ -1025,7 +1025,7 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     check("M11 transfer explicitly identifies source and destination", sent().at(-1).service === "transfer_queue" && sent().at(-1).data.entity_id === "media_player.destination" && sent().at(-1).data.source_player === map.music_assistant_entity);
     check("M11 no stop, join or unjoin exposed/called", !sent().some((x) => ["media_stop", "join", "unjoin"].includes(x.service)) && !p.shadowRoot.querySelector('[data-act="stop"]'));
     failRead = true; click('[data-detail="refresh"]'); await sleep(10);
-    check("M12 queue read failure shows Retry", $('[data-detail="refresh"]').textContent === "Retry");
+    check("M12 queue read failure shows Retry", $('[data-detail="refresh"]').getAttribute('aria-label') === 'Retry' && !!$('.pane-error'));
     failRead = false; click('[data-detail="refresh"]'); await sleep(10);
     check("M12 retry restores queue", !!$(".transfer"));
     let release; deferRead = new Promise((r) => { release = r; });
@@ -1179,6 +1179,88 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     const fp = folded.sb.shadowRoot.querySelector('sidebar-mini-player');
     check("S13 Beam on TV input falls back to another MA picker even with stale queue", fp._musicPlayer === shelf.music_assistant_entity && ![...fp._miniNodes.keys(), fp._entity].includes(beam.music_assistant_entity));
     folded.w.close();
+  }
+
+  // ---------- Q: shared queue reads, volume views and minimal error feedback ----------
+  {
+    const map = { name: 'Shelf', native_entity: 'media_player.test_shelf', music_assistant_entity: 'media_player.test_shelf_ma', volume_entity: 'media_player.test_shelf' };
+    const beam = { name: 'Beam', native_entity: 'media_player.test_beam', music_assistant_entity: 'media_player.test_beam_ma', volume_entity: 'media_player.test_beam' };
+    const fake = (entity_id, attributes, state = 'playing') => ({ entity_id, state, attributes, last_changed: new Date().toISOString() });
+    const states = {};
+    for (const m of [map, beam]) {
+      states[m.native_entity] = fake(m.native_entity, { friendly_name: m.name + ' native', volume_level: .2, supported_features: 12 });
+      states[m.music_assistant_entity] = fake(m.music_assistant_entity, { friendly_name: m.name, mass_player_type: 'player', active_queue: 'web-owner-without-ha-entity', media_title: 'Example track', supported_features: 8323007 });
+    }
+    states['media_player.test_extra_ma'] = fake('media_player.test_extra_ma', { friendly_name: 'Extra', mass_player_type: 'player', active_queue: 'web-owner-without-ha-entity', volume_level: .3, supported_features: 12 });
+    states['media_player.test_no_volume'] = fake('media_player.test_no_volume', { mass_player_type: 'player', active_queue: 'web-owner-without-ha-entity', supported_features: 0 });
+    const config = { device_mappings: [map, beam], music_players: [map.music_assistant_entity, beam.music_assistant_entity] };
+    const t = setup(real2026('light'), FIXTURE, () => {}, { states, config }); await sleep(70);
+    const p = t.sb.shadowRoot.querySelector('sidebar-mini-player'), $ = (sel) => p.shadowRoot.querySelector(sel);
+    const tick = () => p.update({ ...t.hass, states: { ...t.states } }, false);
+    p._selected = map.music_assistant_entity; tick();
+    const reads = []; let failItems = false, failAll = false, failGroup = false;
+    t.hass.callWS = async (msg) => {
+      reads.push(msg); const id = msg.service_data.entity_id;
+      if (failAll || msg.service === 'get_queue_items' || msg.service === 'get_group_volume' && failGroup) throw Error('Offline nullable favourite fixture');
+      if (msg.service === 'get_group_volume') return { response: { volume_level: 81 } };
+      if (failItems && msg.service_data.limit) throw Error('Items unavailable');
+      return { response: { [id]: { queue_id: 'web-owner-without-ha-entity', name: 'Web player', items: 53, current_index: 34,
+        queue_items: msg.service_data.limit ? [{ queue_item_id: 'returned-id', name: 'Track / Artist', media_item: { name: 'Track', favorite: null, artists: [{ name: 'Artist' }] } }] : [] } } };
+    };
+    tick(); $('[data-pane="queue"]').click(); await sleep(20);
+    check('Q1 shared queue reads native MA items after current index', reads.length === 2 && reads[1].domain === 'music_assistant' && reads[1].service === 'get_queue' && reads[1].service_data.offset === 35 && reads[1].service_data.limit === 30 && reads.every((r) => r.return_response));
+    check('Q1 nullable favourite does not block real item title/artist', $('.pane-item strong').textContent === 'Track' && $('.pane-item span').textContent === 'Artist');
+    check('Q1 queue owner can lack HA entity and render without writes', p._queueBinding.queue === 'web-owner-without-ha-entity' && t.calls.length === 0);
+    $('[data-service="play_queue_item"]').click(); await sleep(15);
+    check('Q2 item action uses returned ID and MA member that resolves active owner', t.calls.at(-1)[0] === 'mass_queue' && JSON.parse(t.calls.at(-1)[2]).entity === map.music_assistant_entity && JSON.parse(t.calls.at(-1)[2]).queue_item_id === 'returned-id');
+    const n = t.calls.length; t.states[map.music_assistant_entity].attributes.active_queue = 'changed-queue';
+    $('[data-service="remove_queue_item"]').click(); await sleep(5);
+    check('Q2 changed owner blocks a stale item press in red', t.calls.length === n && $('.pane-status').classList.contains('error') && $('[data-service="remove_queue_item"]').classList.contains('failed'));
+    t.states[map.music_assistant_entity].attributes.active_queue = 'web-owner-without-ha-entity';
+    const nativeRead = t.hass.callWS;
+    t.hass.callWS = async (msg) => msg.service === 'get_queue_items' ? { response: { [map.music_assistant_entity]: [{ queue_item_id: 'old-schema-id', media_title: 'Compatibility item' }] } } : msg.service_data.limit ? Promise.reject(Error('Unsupported pagination')) : nativeRead(msg);
+    tick(); $('[data-detail="refresh"]').click(); await sleep(20);
+    check('Q3 old HA pagination schema falls back to mass_queue item read', $('.pane-item strong').textContent === 'Compatibility item');
+    t.hass.callWS = nativeRead; tick();
+    failItems = true; $('[data-detail="refresh"]').click(); await sleep(20);
+    check('Q3 failed item reads retain named queue and explicit unavailable actions', $('.pane-error').textContent.includes('Web player') && $('.pane-error').textContent.includes('53 items') && $('.pane-error').textContent.includes('reorder') && !$('[data-detail="queue-item"]') && !$('.transfer'));
+    failAll = true; $('[data-detail="refresh"]').click(); await sleep(15);
+    check('Q3 total failure has accessible red error and icon retry', $('.pane-error').getAttribute('role') === 'alert' && $('[data-detail="refresh"]').getAttribute('aria-label') === 'Retry' && !!$('[data-detail="refresh"] svg'));
+    failAll = false; failItems = false; $('[data-pane="queue"]').click();
+    check('Q4 Device mode keeps native speaker authority', p._volEntity === map.native_entity && !$('.vol').hidden && $('.volume-bank').hidden);
+    const beforeVolumes = t.calls.length;
+    $('[data-volume-mode="group"]').click(); await sleep(15);
+    check('Q4 Group reads actual active group volume without writes', $('.volume-bank input').value === '81' && reads.at(-1).service === 'get_group_volume' && reads.at(-1).service_data.entity === map.music_assistant_entity && t.calls.length === beforeVolumes);
+    const gv = $('.volume-bank input'); gv.value = '62'; gv.dispatchEvent(new t.w.Event('change')); await sleep(5);
+    check('Q5 group slider uses group service with integer 0–100', t.calls.at(-1)[0] === 'mass_queue' && t.calls.at(-1)[1] === 'set_group_volume' && JSON.parse(t.calls.at(-1)[2]).volume_level === 62);
+    const beforeStale = t.calls.length; t.states[map.music_assistant_entity].attributes.active_queue = 'changed-queue'; gv.dispatchEvent(new t.w.Event('change')); await sleep(5);
+    check('Q5 stale group slider cannot adjust a changed owner', t.calls.length === beforeStale && gv.classList.contains('failed'));
+    t.states[map.music_assistant_entity].attributes.active_queue = 'web-owner-without-ha-entity';
+    $('[data-volume-mode="all"]').click();
+    const ids = [...$('.volume-bank').children].map((x) => x.dataset.entity);
+    check('Q6 All maps native speakers, includes unmapped supported members, skips unsupported', ids.length === 3 && ids.includes(map.native_entity) && ids.includes(beam.native_entity) && ids.includes('media_player.test_extra_ma') && !ids.includes(map.music_assistant_entity));
+    const row = $('.volume-bank [data-entity="media_player.test_beam"]'), vol = row.querySelector('input');
+    vol.value = '44'; vol.dispatchEvent(new t.w.Event('change')); await sleep(5);
+    check('Q6 member slider sends native fractional volume', t.calls.at(-1)[1] === 'volume_set' && JSON.parse(t.calls.at(-1)[2]).entity_id === beam.native_entity && JSON.parse(t.calls.at(-1)[2]).volume_level === .44);
+    row.querySelector('button').click(); await sleep(5);
+    check('Q6 labelled member mute uses native entity', t.calls.at(-1)[1] === 'volume_mute' && JSON.parse(t.calls.at(-1)[2]).entity_id === beam.native_entity && row.querySelector('button').getAttribute('aria-label').includes('Beam'));
+    t.states[beam.music_assistant_entity].attributes.active_queue = 'another-queue'; const beforeLeave = t.calls.length; vol.dispatchEvent(new t.w.Event('change')); row.querySelector('button').click(); await sleep(5);
+    check('Q7 departed group member cannot be adjusted by stale controls', t.calls.length === beforeLeave);
+    t.states[beam.music_assistant_entity].attributes.active_queue = 'web-owner-without-ha-entity';
+    failGroup = true; p._groupVolume = null; $('[data-volume-mode="group"]').click(); await sleep(15); tick();
+    check('Q7 group read failure stays visible across ticks', !!$('.volume-error'));
+    failGroup = false; $('[data-volume-mode="group"]').click(); await sleep(15);
+    check('Q7 group mode can retry a failed read immediately', !!$('.volume-bank input'));
+    t.hass.callService = async () => { throw Error('Offline failure'); }; tick();
+    const b = $('.volume-bank input'); b.dispatchEvent(new t.w.Event('change')); await sleep(5);
+    check('Q8 failures use red status and failed press; success status is neutral', $('.pane-status').classList.contains('error') && b.classList.contains('failed'));
+    const css = $('style').textContent;
+    check('Q8 theme error token, legible red fallbacks and borderless 32px controls', css.includes('var(--error-color, #ef6c68)') && css.includes('var(--error-color, #b3261e)') && css.includes('min-height: 32px') && css.includes('border: 0; border-radius: 8px; background: transparent'));
+    $('[data-volume-mode="all"]').click();
+    check('Q9 mode persists per browser', t.w.localStorage.getItem('sidebar-mini-player-volume-mode') === 'all');
+    t.w.close();
+    const reload = setup(real2026('light'), FIXTURE, () => {}, { states, config, storage: { 'sidebar-mini-player-volume-mode': 'all' } }); await sleep(70);
+    check('Q9 reload restores volume mode', reload.sb.shadowRoot.querySelector('sidebar-mini-player')._volumeMode === 'all'); reload.w.close();
   }
 
   // ---------- P: packaging / loading routes ----------
