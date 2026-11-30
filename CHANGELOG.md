@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-29
+
+### Added
+
+- Explicit device mappings, source-aware native/MA routing and pinned idle devices.
+- Collapsible Apple TV remote, native app picker, focus-gated keyboard and explicit speaker volume routing.
+- Music Assistant upcoming queue with mass_queue reorder, recent/top playlists and explicit queue transfer.
+- Accessible expanded controls with loading, empty, retry and stale-response handling.
+
+
 ## [1.2.0] - 2026-11-07
 
 ### Added

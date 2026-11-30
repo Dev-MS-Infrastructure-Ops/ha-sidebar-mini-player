@@ -81,7 +81,7 @@ Add this to `configuration.yaml`:
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.2.0
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.3.0
 ```
 
 Restart Home Assistant, then refresh your browser. In the companion app, reset the frontend cache: see [Mobile](#mobile-and-the-ios-companion-app).
@@ -103,10 +103,10 @@ You can use both routes at once. The module notices it's already loaded and the 
    ```yaml
    frontend:
      extra_module_url:
-       - /local/ha-sidebar-mini-player.js?v=1.2.0
+       - /local/ha-sidebar-mini-player.js?v=1.3.0
    ```
 
-   Or add `/local/ha-sidebar-mini-player.js?v=1.2.0` as a dashboard resource (JavaScript module).
+   Or add `/local/ha-sidebar-mini-player.js?v=1.3.0` as a dashboard resource (JavaScript module).
 4. Restart Home Assistant and refresh the browser.
 
 **Uninstall:** remove the line or resource, restart, refresh, and delete the file. The player creates no entities, helpers or storage in Home Assistant.
@@ -129,7 +129,7 @@ window.sidebarMiniPlayerConfig = {
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.2.0
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.3.0
     - /local/sidebar-mini-player-config.js?v=1
 ```
 
@@ -153,6 +153,9 @@ The player re-reads the object every second, so load order doesn't matter. You c
 | `show_shuffle` | boolean | `false` | Shuffle button left of previous. Only for players that support it; lit when shuffle is on. |
 | `show_repeat` | boolean | `false` | Repeat button right of next. Cycles off, all, one. Only for players that support it; lit when repeat is on. |
 | `remember_dismissed` | boolean | `true` | Remember dismissals across reloads, in this browser's local storage. `false` keeps them until the next reload. |
+| `device_mappings` | array | `[]` | Device identities and optional remote/volume routes. With any mappings, no title/name matching is used, including for unmapped players. See below. |
+| `music_assistant_config_entry_id` | string | `""` | HA Music Assistant integration entry for recent/top playlist reads. Can be overridden per device mapping. |
+| `show_queue` | boolean | `true` | Offer collapsible Up next / Playlists panes for MA players. Requires Music Assistant; queue reorder requires mass_queue. |
 | `show_in_sidebar` | boolean | `true` | Dock the player in the sidebar. `false` shows it only where you add the [dashboard card](#dashboard-card), for example on a wall panel whose sidebar is hidden. |
 
 ## Dashboard card
@@ -285,3 +288,59 @@ npm test   # jsdom test suite, about a minute
 Built by Grok Bot (Homeassistant Expert), conducted by Evan.
 
 Released under the [MIT License](LICENSE). Not affiliated with or endorsed by Home Assistant, Nabu Casa or Music Assistant. Icons are from [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache 2.0).
+
+## Device mappings and expanded controls
+
+Keep local device identifiers in your own `/config/www/sidebar-mini-player-config.js`, outside this repository.
+Load that settings module with `frontend.extra_module_url`, followed by this player module.
+Mappings accept `native_entity`, `music_assistant_entity`, `name`, `pinned`, `volume_entity`,
+`remote_entity`, `keyboard_sensor`, `keyboard_config_entry_id`, `music_assistant_config_entry_id`
+and optional `remote_commands: [{label, command, app_id?}]`. Each native/MA entity can belong to only one mapping.
+`remote_commands` is an extension slot for commands verified for your own device, not an app automation API. Optional `app_id` limits a command to that native foreground app.
+
+Example with **made-up** entities and config-entry placeholders:
+
+```javascript
+window.sidebarMiniPlayerConfig = {
+  music_assistant_config_entry_id: "YOUR_MA_CONFIG_ENTRY",
+  device_mappings: [{
+    name: "Lounge TV",
+    native_entity: "media_player.lounge_tv",
+    music_assistant_entity: "media_player.lounge_tv_music",
+    remote_entity: "remote.lounge_tv",
+    keyboard_sensor: "binary_sensor.lounge_tv_keyboard_focus",
+    keyboard_config_entry_id: "YOUR_APPLE_TV_CONFIG_ENTRY",
+    volume_entity: "media_player.lounge_speaker",
+    pinned: true,
+  }],
+};
+```
+
+A mapping collapses only its own native/MA pair. MA's active queue wins for music;
+otherwise the native entity is preferred. An external source (`active_queue` null)
+routes compact transport to the native entity, hides generic skip/shuffle/repeat and
+never offers MA Stop. Unrelated rooms playing the same title stay separate.
+Pinned devices survive idle/off and page reloads; include/exclude still apply.
+With no mappings, legacy automatic deduplication remains available for existing users.
+
+The Remote button expands/collapses in place. Navigation uses `remote.send_command`;
+app names come from the native `source_list`. Wake/sleep use native media-player power,
+not remote connection on/off. Keyboard text entry appears only while its focus sensor
+is on. Volume uses the explicit `volume_entity` when configured.
+
+Up next reads queue metadata with `music_assistant.get_queue`, then the next 30 items
+through `mass_queue.get_queue_items`. Move up/down, Next, Play and Remove use returned
+`queue_item_id` values. Refresh runs only with the pane open (every 15 seconds), with
+stale response protection. Move music calls `music_assistant.transfer_queue` with an
+explicit source and destination; it can replace destination playback and never groups speakers.
+External TV apps cannot be transferred as an MA music queue.
+
+Playlists shows recent (`last_played_desc`) and top (`play_count_desc`) library playlists.
+Play now / Play next / Add to queue use `music_assistant.play_media` with enqueue
+`play` / `next` / `add`. Play now changes playback on the selected device.
+No search UI or direct MA token is needed. All requests use the signed-in HA connection.
+The service schemas must support these orders and enqueue values; read failures have a Retry action.
+
+After deploying a fork, stop loading the HACS/Marketplace copy in both global modules
+and dashboard resources. Keep its files installed for rollback. The first-loaded-copy guard
+is intentional. A cache-busting query on the fork URL makes the updated module unambiguous.

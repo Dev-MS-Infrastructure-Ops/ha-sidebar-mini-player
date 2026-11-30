@@ -174,7 +174,7 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
   await sleep(1100);
   const R = p.shadowRoot;
   const focusKids = [...R.querySelector(".focus").children].map((c) => c.className).filter((c) => c !== "dismiss"); // ignore the hover "x" (absolutely positioned)
-  check("L1 focused card order: row, controls, bar, vol", focusKids.join(",") === "row,controls,bar,vol", focusKids.join(","));
+  check("L1 focused card order: controls, collapsible panes, volume", focusKids.join(",") === "row,controls,bar,tools,details,pane-status,vol", focusKids.join(","));
   check("L1 no pagination (no .dots/.cycle)", !R.querySelector(".dots, .cycle"));
   let minis = [...R.querySelectorAll(".mini")];
   check("L1 one collapsed card above focus (kitchen_2)", minis.length === 1 && minis[0].dataset.entity === "media_player.kitchen_2" && !R.querySelector(".stack").hidden);
@@ -915,6 +915,129 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     await sleep(50);
     check("K8 ...but the dashboard card still shows", !c2.querySelector("sidebar-mini-player").hidden);
     t2.w.close();
+  }
+
+  // ---------- M: explicit mapping, remote routes and MA response-returning actions ----------
+  {
+    const map = {
+      name: "Example TV", native_entity: "media_player.example_tv", music_assistant_entity: "media_player.example_ma",
+      remote_entity: "remote.example_tv", keyboard_sensor: "binary_sensor.example_keyboard",
+      remote_commands: [{ label: "Channel +", command: "channel_up", app_id: "example.video" }],
+      keyboard_config_entry_id: "example-atv-entry", volume_entity: "media_player.example_speaker", pinned: true,
+    };
+    const fake = (id, state, attrs = {}) => ({ entity_id: id, state, attributes: { friendly_name: id, ...attrs }, last_changed: new Date().toISOString() });
+    const states = {
+      "media_player.example_tv": fake("media_player.example_tv", "idle", { source_list: ["Video", "Music"], supported_features: 450487 }),
+      "media_player.example_ma": fake("media_player.example_ma", "playing", { mass_player_type: "player", active_queue: null, media_title: "Same programme", supported_features: 8320959 }),
+      "media_player.example_speaker": fake("media_player.example_speaker", "idle", { volume_level: .2, supported_features: 12 }),
+      "media_player.other_room": fake("media_player.other_room", "playing", { media_title: "Same programme" }),
+      "media_player.destination": fake("media_player.destination", "idle", { mass_player_type: "player", active_queue: "destination-queue" }),
+      "remote.example_tv": fake("remote.example_tv", "on"),
+      "binary_sensor.example_keyboard": fake("binary_sensor.example_keyboard", "off"),
+    };
+    const t = setup(real2026("light"), FIXTURE, () => {}, { states, config: { device_mappings: [map], music_assistant_config_entry_id: "example-ma-entry", show_shuffle: true, show_repeat: true } });
+    await sleep(60);
+    const p = t.sb.shadowRoot.querySelector("sidebar-mini-player");
+    p._selected = "media_player.example_ma"; p.update(t.hass, false);
+    const $ = (sel) => p.shadowRoot.querySelector(sel);
+    const click = (sel) => { const b = $(sel); check("M button exists: " + sel, !!b); if (b) b.click(); };
+    const tick = () => p.update({ ...t.hass, states: { ...t.states } }, false);
+    const sent = () => t.calls.map(([domain, service, data]) => ({ domain, service, data: JSON.parse(data) }));
+    check("M1 identical programme in another room stays visible", [...p._miniNodes.keys(), p._entity].includes("media_player.other_room"));
+    check("M1 mapped pair shows once", ![...p._miniNodes.keys(), p._entity].includes("media_player.example_tv"));
+    check("M2 external source hides unsupported generic skip/modes", $('.focus [data-act="next"]').hidden && $('.focus [data-act="shuffle"]').hidden && $('.focus [data-act="repeat"]').hidden);
+    check("M2 volume is explicit speaker, not MA's TV volume", p._volEntity === "media_player.example_speaker" && $(".vol input").value === "20");
+    click('.focus [data-act="playpause"]'); await sleep(5);
+    check("M3 external MA play/pause routes native", sent().at(-1).data.entity_id === map.native_entity && sent().at(-1).service === "media_play_pause");
+    const nativeState = t.states[map.native_entity]; delete t.states[map.native_entity]; tick();
+    const missingCalls = t.calls.length; p._action("playpause");
+    check("M3 missing native never falls back to MA external transport", t.calls.length === missingCalls && $('.focus [data-act="playpause"]').disabled);
+    t.states[map.native_entity] = nativeState; tick();
+    const before = t.calls.length; p._action("next"); p._action("shuffle");
+    check("M3 suppressed external actions also guarded programmatically", before === t.calls.length);
+    click('[data-pane="remote"]');
+    check("M4 remote expands in place and keyboard starts hidden", !$(".details").hidden && $(".keyboard").hidden);
+    for (const command of ["up", "down", "left", "right", "select", "menu", "home", "top_menu"]) {
+      click(`[data-command="${command}"]`); await sleep(5);
+      const last = sent().at(-1); check("M4 remote " + command, last.domain === "remote" && last.service === "send_command" && last.data.entity_id === map.remote_entity && last.data.command === command);
+    }
+    check("M4 app-specific command hidden outside its app", $('[data-command="channel_up"]').hidden);
+    t.states[map.native_entity].attributes.app_id = "example.video"; tick();
+    click('[data-command="channel_up"]'); await sleep(5);
+    check("M4 extension uses a single non-held tap", sent().at(-1).data.command === "channel_up" && sent().at(-1).data.hold_secs === 0 && sent().at(-1).data.num_repeats === 1 && sent().at(-1).data.delay_secs === 0);
+    t.states[map.native_entity].attributes.app_id = "example.other"; tick();
+    const channelCalls = t.calls.length; p._detailAction($('[data-command="channel_up"]')); await sleep(5);
+    check("M4 stale app-specific command blocked", channelCalls === t.calls.length);
+    $(".apps").value = "Video"; click('[data-detail="launch"]'); await sleep(5);
+    check("M5 app picker uses native source", sent().at(-1).service === "select_source" && sent().at(-1).data.source === "Video" && sent().at(-1).data.entity_id === map.native_entity);
+    for (const [action, service] of [["wake", "turn_on"], ["sleep", "turn_off"], ["tv-playpause", "media_play_pause"]]) {
+      click(`[data-detail="${action}"]`); await sleep(5); const last = sent().at(-1);
+      check("M5 native " + action, last.domain === "media_player" && last.service === service && last.data.entity_id === map.native_entity);
+    }
+    t.states[map.keyboard_sensor].state = "on"; tick();
+    $(".keyboard input").value = "Example text"; tick();
+    check("M6 focused keyboard text survives ticks", !$(".keyboard").hidden && $(".keyboard input").value === "Example text");
+    click('[data-detail="type"]'); await sleep(5);
+    check("M6 keyboard service uses explicit config entry", sent().at(-1).domain === "apple_tv" && sent().at(-1).data.config_entry_id === map.keyboard_config_entry_id && sent().at(-1).data.text === "Example text");
+    t.states[map.keyboard_sensor].state = "off"; tick();
+    const keyboardCalls = t.calls.length; click('[data-detail="type"]'); await sleep(5);
+    check("M6 stale keyboard button cannot send after focus loss", $(".keyboard").hidden && t.calls.length === keyboardCalls);
+    click('[data-detail="close"]');
+    check("M7 remote collapses to normal card", $(".details").hidden && $('[data-pane="remote"]').getAttribute("aria-expanded") === "false");
+    t.states[map.music_assistant_entity].state = "idle"; tick(); p._selected = map.native_entity; tick();
+    check("M7 never-played idle device remains pinned", p._entity === map.native_entity && !p.hidden);
+    p._action("dismiss"); check("M7 pinned device cannot be lost by dismissal", !p.hidden && p._entity === map.native_entity);
+
+    const reads = [];
+    let failRead = false, deferRead = null;
+    t.hass.callWS = async (msg) => {
+      reads.push(msg);
+      if (failRead) throw new Error("Example service failure");
+      if (deferRead) return await deferRead;
+      if (msg.service === "get_library") return { response: { items: [{ name: '<img src=x onerror="bad()"> Example', uri: "library://playlist/example" }] } };
+      if (msg.service === "get_queue") return { response: { [map.music_assistant_entity]: { current_index: 7, items: 12 } } };
+      return { response: { [map.music_assistant_entity]: [
+        { queue_item_id: "item-a", media_title: "First next", media_artist: "Example artist" },
+        { queue_item_id: "item-b", media_title: "Second next" }, { queue_item_id: "item-c", media_title: "Third next" },
+      ] } };
+    };
+    tick(); click('[data-pane="queue"]'); await sleep(15);
+    check("M8 external source offers no transfer or queue mutation", reads.length === 0 && !$(".transfer") && $(".pane-content").textContent.includes("external app"));
+    click('[data-pane="playlists"]'); await sleep(15);
+    check("M9 playlists use verified recent/top ordering", reads.length === 2 && reads.every((x) => x.return_response && x.service_data.media_type === "playlist" && x.service_data.config_entry_id === "example-ma-entry") && reads.map((x) => x.service_data.order_by).join() === "last_played_desc,play_count_desc");
+    check("M9 playlist title is text, not executable HTML", !$(".pane-content img") && $(".pane-content").textContent.includes("<img"));
+    for (const enqueue of ["play", "next", "add"]) {
+      click(`[data-detail="playlist"][data-enqueue="${enqueue}"]`); await sleep(10);
+      check("M9 playlist enqueue " + enqueue, sent().at(-1).service === "play_media" && sent().at(-1).data.entity_id === map.music_assistant_entity && sent().at(-1).data.enqueue === enqueue && sent().at(-1).data.media_id === "library://playlist/example");
+    }
+    t.states[map.music_assistant_entity].attributes.active_queue = "example-queue";
+    t.states[map.music_assistant_entity].state = "playing"; tick();
+    check("M10 native selection follows same device into MA music", p._entity === map.music_assistant_entity);
+    click('[data-pane="queue"]'); await sleep(15);
+    check("M10 queue read starts after actual current index", reads.at(-1).service === "get_queue_items" && reads.at(-1).service_data.offset === 8 && reads.at(-1).service_data.entity === map.music_assistant_entity);
+    for (const service of ["move_queue_item_up", "move_queue_item_down", "move_queue_item_next", "play_queue_item", "remove_queue_item"]) {
+      click(`[data-detail="queue-item"][data-item="item-b"][data-service="${service}"]`); await sleep(10);
+      check("M10 returned queue ID used for " + service, sent().at(-1).domain === "mass_queue" && sent().at(-1).service === service && sent().at(-1).data.entity === map.music_assistant_entity && sent().at(-1).data.queue_item_id === "item-b");
+    }
+    $(".transfer").value = "media_player.destination"; click('[data-detail="transfer"]'); await sleep(10);
+    check("M11 transfer explicitly identifies source and destination", sent().at(-1).service === "transfer_queue" && sent().at(-1).data.entity_id === "media_player.destination" && sent().at(-1).data.source_player === map.music_assistant_entity);
+    check("M11 no stop, join or unjoin exposed/called", !sent().some((x) => ["media_stop", "join", "unjoin"].includes(x.service)) && !p.shadowRoot.querySelector('[data-act="stop"]'));
+    failRead = true; click('[data-detail="refresh"]'); await sleep(10);
+    check("M12 queue read failure shows Retry", $('[data-detail="refresh"]').textContent === "Retry");
+    failRead = false; click('[data-detail="refresh"]'); await sleep(10);
+    check("M12 retry restores queue", !!$(".transfer"));
+    let release; deferRead = new Promise((r) => { release = r; });
+    click('[data-detail="refresh"]'); click('[data-pane="remote"]');
+    release({ response: { [map.music_assistant_entity]: { current_index: 0 } } }); await sleep(15);
+    check("M13 late queue response cannot overwrite remote", !!$(".dpad") && !$(".transfer"));
+    check("M13 no writes caused by rendering/reads", sent().every((x) => !["get_library", "get_queue", "get_queue_items"].includes(x.service)));
+    t.w.close();
+
+    const warnings = [];
+    const invalid = setup(real2026("light"), FIXTURE, null, { config: { device_mappings: [map, { ...map }, { native_entity: "remote.invalid" }] }, warnings });
+    await sleep(50);
+    check("M14 duplicate and malformed mappings rejected", invalid.w.sidebarMiniPlayer.config.device_mappings.length === 1 && warnings.length === 2);
+    invalid.w.close();
   }
 
   // ---------- P: packaging / loading routes ----------
