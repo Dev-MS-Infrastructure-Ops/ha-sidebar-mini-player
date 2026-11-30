@@ -116,7 +116,7 @@
 
   /** Custom element tag + version (keep VERSION in sync with package.json and CHANGELOG.md). */
   const TAG = "sidebar-mini-player";
-  const VERSION = "1.3.1";
+  const VERSION = "1.4.0";
 
   // Loaded twice (e.g. extra_module_url AND a dashboard resource, or two
   // different URLs) -> the second copy does nothing.
@@ -174,6 +174,8 @@
     show_in_sidebar: true,
     /** Explicit device identities. With mappings present, titles are never identities. */
     device_mappings: [],
+    /** Optional single MA music card; entity IDs must belong to non-TV mappings. */
+    music_players: [],
     /** HA Music Assistant config entry used for the playlist library. */
     music_assistant_config_entry_id: "",
     /** Queue / playlists expansion (requires Music Assistant; reorder needs mass_queue). */
@@ -206,7 +208,7 @@
           let valid = true;
           for (const [key, value] of Object.entries(m)) {
             const domain = { native_entity: "media_player", music_assistant_entity: "media_player",
-              volume_entity: "media_player", remote_entity: "remote", keyboard_sensor: "binary_sensor" }[key];
+              volume_entity: "media_player", remote_target: "media_player", remote_entity: "remote", keyboard_sensor: "binary_sensor" }[key];
             if (domain) {
               if (typeof value !== "string" || !new RegExp("^" + domain + "\\.[a-z0-9_]+$").test(value)) valid = false;
               else item[key] = value;
@@ -224,6 +226,9 @@
           if (!valid || !ids.length || new Set(ids).size !== ids.length || ids.some((id) => used.has(id))) { warn(k, "contains an invalid or overlapping mapping"); continue; }
           ids.forEach((id) => used.add(id)); cfg[k].push(item);
         }
+      } else if (k === "music_players") {
+        if (Array.isArray(v) && v.every((id) => typeof id === "string" && /^media_player\.[a-z0-9_]+$/.test(id))) cfg[k] = [...new Set(v)];
+        else warn(k, "must be a list of mapped MA entity IDs");
       } else if (Array.isArray(d)) {
         const arr = typeof v === "string" ? [v] : v; // a single pattern is fine too
         if (Array.isArray(arr) && arr.every((x) => typeof x === "string")) cfg[k] = arr.map((x) => x.trim()).filter(Boolean);
@@ -385,15 +390,30 @@
 
   /** Is this a Music Assistant player entity? */
   const isMA = (s) => {
-    const a = s.attributes || {};
+    const a = s && s.attributes || {};
     return a.mass_player_type != null || a.app_id === "music_assistant";
   };
   const norm = (v) => (typeof v === "string" ? v.trim().toLowerCase() : "");
   const deviceFor = (id) => CFG.device_mappings.find((m) => m.native_entity === id || m.music_assistant_entity === id);
+  const remoteFor = (s) => {
+    const m = s && deviceFor(s.entity_id);
+    return m && (m.remote_entity ? m : CFG.device_mappings.find((x) => x.native_entity === m.remote_target && x.remote_entity));
+  };
+  const musicMappings = () => CFG.music_players.map((id) => CFG.device_mappings.find((m) => m.music_assistant_entity === id && !m.remote_entity)).filter(Boolean);
+  const pickedMusic = (s) => !!s && musicMappings().some((m) => m.music_assistant_entity === s.entity_id);
+  // HA supplies entity IDs, including unconfigured group members; shared queue IDs cover partial lists.
+  const sameGroup = (a, b, hass) => {
+    if (!a || !b) return false;
+    const aa = a.attributes || {}, ba = b.attributes || {};
+    return a.entity_id === b.entity_id || (aa.group_members || []).includes(b.entity_id) ||
+      (ba.group_members || []).includes(a.entity_id) ||
+      !!(aa.active_queue && aa.active_queue === ba.active_queue);
+  };
   const available = (s) => s && !["unavailable", "unknown"].includes(s.state);
   const queueActive = (s) => isMA(s) && !!s.attributes.active_queue;
   const externalSource = (s, hass) => {
     const m = deviceFor(s.entity_id), ma = m && hass.states[m.music_assistant_entity];
+    if (pickedMusic(s)) return false;
     return m ? !!((m.remote_entity || ma) && !queueActive(ma)) : isMA(s) && !queueActive(s);
   };
   const transportState = (s, hass) => {
@@ -401,11 +421,11 @@
     if (!m) return CFG.device_mappings.length && isMA(s) && !queueActive(s) ? null : s;
     const ma = hass.states[m.music_assistant_entity], native = hass.states[m.native_entity];
     // Never route an external app through MA's generic feature mask (or its Stop).
-    return ma && queueActive(ma) ? ma : native;
+    return ma && (queueActive(ma) || pickedMusic(s)) ? ma : native;
   };
   const volumeState = (s, hass) => {
     const m = deviceFor(s.entity_id);
-    return m && m.volume_entity ? hass.states[m.volume_entity] : transportState(s, hass);
+    return m && (m.volume_entity || pickedMusic(s)) ? hass.states[m.volume_entity || m.native_entity] : transportState(s, hass);
   };
 
   // An explicitly named speaker input belongs to the TV, rather than a second card.
@@ -616,7 +636,19 @@
   }
 
   // Inline SVG paths (Material Design Icons) so we need no ha-icon dependency.
+  // Additional icons: Pictogrammers Material Design Icons, Apache-2.0.
   const ICON = {
+    up: "M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z",
+    down: "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
+    back: "M20 13.5C20 17.09 17.09 20 13.5 20H6V18H13.5C16 18 18 16 18 13.5S16 9 13.5 9H7.83L10.91 12.09L9.5 13.5L4 8L9.5 2.5L10.92 3.91L7.83 7H13.5C17.09 7 20 9.91 20 13.5Z",
+    home: "M12 5.69L17 10.19V18H15V12H9V18H7V10.19L12 5.69M12 3L2 12H5V20H11V14H13V20H19V12H22",
+    topMenu: "M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z",
+    power: "M16.56,5.44L15.11,6.89C16.84,7.94 18,9.83 18,12A6,6 0 0,1 12,18A6,6 0 0,1 6,12C6,9.83 7.16,7.94 8.88,6.88L7.44,5.44C5.36,6.88 4,9.28 4,12A8,8 0 0,0 12,20A8,8 0 0,0 20,12C20,9.28 18.64,6.88 16.56,5.44M13,3H11V13H13",
+    wake: "M11,3H13V21H11V3Z",
+    sleep: "M18.73,18C15.4,21.69 9.71,22 6,18.64C2.33,15.31 2.04,9.62 5.37,5.93C6.9,4.25 9,3.2 11.27,3C7.96,6.7 8.27,12.39 12,15.71C13.63,17.19 15.78,18 18,18C18.25,18 18.5,18 18.73,18Z",
+    launch: "M5,17.59L15.59,7H9V5H19V15H17V8.41L6.41,19L5,17.59Z",
+    guide: "M21,17V5H3V17H21M21,3A2,2 0 0,1 23,5V17A2,2 0 0,1 21,19H16V21H8V19H3A2,2 0 0,1 1,17V5A2,2 0 0,1 3,3H21M5,7H11V11H5V7M5,13H11V15H5V13M13,7H19V9H13V7M13,11H19V15H13V11Z",
+    remote: "M9,2C7.89,2 7,2.89 7,4V20C7,21.11 7.89,22 9,22H15C16.11,22 17,21.11 17,20V4C17,2.89 16.11,2 15,2H13V4H11V2H9M11,6H13V8H15V10H13V12H11V10H9V8H11V6M9,14H11V16H9V14M13,14H15V16H13V14M9,18H11V20H9V18M13,18H15V20H13V18Z",
     shuffle: "M14.83,13.41L13.42,14.82L16.55,17.95L14.5,20H20V14.5L17.96,16.54L14.83,13.41M14.5,4L16.54,6.04L4,18.59L5.41,20L17.96,7.46L20,9.5V4M10.59,9.17L5.41,4L4,5.41L9.17,10.58L10.59,9.17Z",
     repeat: "M17,17H7V14L3,18L7,22V19H19V13H17M7,7H17V10L21,6L17,2V5H5V11H7V7Z",
     repeatOnce: "M13,15V9H12L10,10V11H11.5V15M17,17H7V14L3,18L7,22V19H19V13H17M7,7H17V10L21,6L17,2V5H5V11H7V7Z",
@@ -690,6 +722,8 @@
     constructor() {
       super();
       this._hass = null;
+      this._musicPlayer = null;
+      try { this._musicPlayer = localStorage.getItem("sidebar-mini-player-music-player"); } catch (_) { /* Browser storage is optional. */ }
       this._selected = null;   // entity_id the user clicked to focus (null = auto: most recent playing)
       this._lastPic = null;    // avoid resetting <img src> every tick
       this._collapsed = false;
@@ -997,6 +1031,54 @@
           .pane-status:empty { display: none; }
           :host([collapsed]) .tools, :host([collapsed]) .details, :host([collapsed]) .pane-status { display: none; }
           @media (pointer: coarse) { .tools button, .pane button { min-height: 44px; } }
+          /* Compact hardware-like remote, using the host's Material icon family and colors. */
+          .pane button.pane-close { width: 28px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 50%; }
+          .pane > .pane-actions { margin: 0 0 2px; }
+          .pane h3 { margin: 0; }
+          .remote-open > .controls { display: none; }
+          .remote-pane { max-height: min(520px, max(120px, calc(100dvh - 330px))); }
+          .remote-pane .pane { padding-top: 6px; margin-top: 6px; }
+          .remote-toolbar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 4px 0 8px; }
+          .pane button.icon-button { box-sizing: border-box; width: 100%; height: 36px; min-height: 36px; padding: 0; border-radius: 10px; }
+          .remote-toolbar .icon-button { background: var(--divider-color, rgba(127,127,127,.12)); border-color: transparent; }
+          .dpad { box-sizing: border-box; width: 144px; height: 144px; max-width: none; margin: 6px auto 10px;
+            grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 0;
+            border: 1px solid var(--divider-color, gray); border-radius: 50%; overflow: hidden;
+            background: var(--divider-color, rgba(127,127,127,.12)); }
+          .pane .dpad button { box-sizing: border-box; min-height: 0; height: 100%; width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; }
+          .dpad [data-command="up"] { grid-area: 1 / 2; }
+          .dpad [data-command="left"] { grid-area: 2 / 1; }
+          .dpad [data-command="select"] { grid-area: 2 / 2; }
+          .dpad [data-command="right"] { grid-area: 2 / 3; }
+          .dpad [data-command="down"] { grid-area: 3 / 2; }
+          .pane .dpad .dpad-ok { border-radius: 50%; background: var(--smp-card-bg); color: var(--smp-accent); font-weight: 650; box-shadow: 0 0 0 1px var(--divider-color, gray); }
+          .remote-extra { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 6px 0;
+            border: 1px solid var(--divider-color, gray); border-radius: 18px; overflow: hidden; }
+          .pane .remote-extra button { min-height: 34px; height: 34px; padding: 0; border: 0; border-radius: 0; }
+          .pane .remote-extra button + button { border-left: 1px solid var(--divider-color, gray); }
+          /* The rocker may share this row with channel entry after the lineup is verified. */
+          .app-row { display: grid; grid-template-columns: minmax(0, 1fr) 36px; gap: 6px; margin-top: 8px; align-items: center; }
+          .pane .app-row select { margin: 0; height: 36px; }
+          .power-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 6px 0 0; }
+          .power-row span { font-size: 11px; color: var(--secondary-text-color); }
+          .pane .power-row .icon-button { width: 34px; height: 32px; min-height: 32px; border: 0; }
+          .keyboard input { margin-top: 4px; }
+          .pane button:active, .pane button.pressed, button.pressed { background: var(--smp-accent); color: var(--primary-background-color, #171717); }
+          .pane .dpad button:focus-visible { outline-offset: -3px; }
+          .player-picker { margin: 0 0 7px; font-size: 12px; }
+          .player-picker summary { display: grid; grid-template-columns: 1fr auto 16px; gap: 5px; align-items: center; min-height: 30px;
+            cursor: pointer; list-style: none; border-bottom: 1px solid var(--divider-color, gray); }
+          .player-picker summary::-webkit-details-marker { display: none; }
+          .picker-caption { font-size: 10px; color: var(--secondary-text-color); }
+          .picker-name { max-width: 105px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+          .player-picker summary svg { width: 16px; height: 16px; fill: currentColor; }
+          .player-picker summary:focus-visible { outline: 2px solid var(--smp-accent); }
+          .player-options { display: grid; gap: 2px; padding: 4px 0; }
+          .player-options button { box-sizing: border-box; width: 100%; min-height: 32px; height: auto; justify-content: flex-start; padding: 4px 8px; border-radius: 6px; font: inherit; }
+          .player-options button[aria-pressed="true"] { color: var(--primary-text-color); box-shadow: inset 3px 0 var(--smp-accent); background: var(--divider-color, rgba(127,127,127,.12)); }
+          .music-group { margin: 5px 0; font-size: 10px; line-height: 1.4; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+          :host([collapsed]) .player-picker, :host([collapsed]) .music-group { display: none; }
+
         </style>
         <div class="stack" hidden>
           <button class="more" data-act="more" hidden></button>
@@ -1005,6 +1087,7 @@
         <div class="wrap focus" part="wrap">
           <!-- hover-only dismiss button (CSS above) -->
           <button class="dismiss" data-act="dismiss" title="Hide until it changes" aria-label="Dismiss player">${svg(ICON.close)}</button>
+          <details class="player-picker" hidden><summary aria-label="Choose Music Assistant player"><span class="picker-caption">Music Assistant</span><span class="picker-name"></span>${svg(ICON.down)}</summary><div class="player-options" aria-label="Music Assistant players"></div></details>
           <div class="row">
             <div class="art" title="Open player">
               <span class="badge" hidden></span>
@@ -1027,6 +1110,7 @@
             ${REPEAT_BTN}
           </div>
           <div class="bar" hidden><div></div></div>
+          <p class="music-group" hidden></p>
           <div class="tools" hidden>
             <button data-pane="remote" aria-expanded="false">Remote</button>
             <button data-pane="queue" aria-expanded="false">Up next</button>
@@ -1084,6 +1168,21 @@
         // A swipe must never focus a card, open
         // more-info or press a button - swallow the click that ends a swipe.
         if (Date.now() < this._suppressClickUntil) { ev.stopPropagation(); ev.preventDefault(); return; }
+        const playerButton = ev.target.closest("[data-player]");
+        if (playerButton) {
+          ev.stopPropagation();
+          withCfg(this, () => {
+            const id = playerButton.dataset.player;
+            if (!musicMappings().some((m) => m.music_assistant_entity === id) || !available(this._hass.states[id])) return;
+            this._musicPlayer = id; this._selected = id; this._panel = null; this._panelKey = "";
+            try { localStorage.setItem("sidebar-mini-player-music-player", id); } catch (_) { /* Keep the session choice. */ }
+            this.shadowRoot.querySelector(".player-picker").open = false; this._render();
+          });
+          return;
+        }
+        if (ev.target.closest(".player-picker")) { ev.stopPropagation(); return; }
+        const pressed = ev.target.closest("button");
+        if (pressed && !pressed.disabled) this._flash(pressed);
         const paneButton = ev.target.closest("[data-pane]");
         const detailButton = ev.target.closest("[data-detail], [data-command]");
         if (paneButton || detailButton) {
@@ -1438,6 +1537,52 @@
     }
 
     /** The entity currently displayed (respects manual cycling while it stays active). */
+    _musicList(list) {
+      const maps = musicMappings();
+      if (!maps.length) return list;
+      const isFolded = (candidate) => CFG.device_mappings.some((m) => foldedSpeaker(m, this._hass) && [candidate.native_entity, candidate.volume_entity].includes(m.volume_entity));
+      const preferred = maps.find((m) => m.music_assistant_entity === this._musicPlayer);
+      const chosen = preferred && !isFolded(preferred) ? preferred : maps.find((m) => !isFolded(m) && available(this._hass.states[m.music_assistant_entity])) ||
+        maps.find((m) => available(this._hass.states[m.music_assistant_entity])) || maps[0];
+      const ma = this._hass.states[chosen.music_assistant_entity];
+      if (!ma) return list;
+      this._musicPlayer = ma.entity_id;
+      const ids = new Set(maps.flatMap((m) => [m.native_entity, m.music_assistant_entity]));
+      list = list.filter((x) => !ids.has(x.entity_id) && !(isMA(x) && sameGroup(ma, x, this._hass)));
+      // A speaker on the TV input belongs to the TV, even if MA retains stale queue metadata.
+      if (isFolded(chosen)) return list;
+      const at = list.findIndex((x) => !foregroundTV(x, this._hass));
+      list.splice(at < 0 ? list.length : at, 0, ma);
+      return list;
+    }
+
+    _renderMusic(s) {
+      const root = this.shadowRoot, picker = root.querySelector(".player-picker"), group = root.querySelector(".music-group");
+      picker.hidden = !pickedMusic(s); group.hidden = true;
+      if (picker.hidden) return;
+      const maps = musicMappings(), options = picker.querySelector(".player-options");
+      picker.querySelector(".picker-name").textContent = (deviceFor(s.entity_id) || {}).name || niceName(s);
+      const signature = JSON.stringify(maps.map((m) => [m.music_assistant_entity, m.name, available(this._hass.states[m.music_assistant_entity])]));
+      if (options.dataset.signature !== signature) {
+        options.replaceChildren();
+        for (const m of maps) {
+          const b = document.createElement("button"); b.dataset.player = m.music_assistant_entity;
+          b.textContent = m.name || niceName(this._hass.states[m.music_assistant_entity] || { entity_id: m.music_assistant_entity });
+          b.disabled = !available(this._hass.states[m.music_assistant_entity]);
+          if (b.disabled) b.textContent += " (unavailable)";
+          options.appendChild(b);
+        }
+        options.dataset.signature = signature;
+      }
+      options.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.player === s.entity_id)));
+      const members = Object.values(this._hass.states).filter((x) => x.entity_id.startsWith("media_player.") && isMA(x) && sameGroup(s, x, this._hass));
+      if (members.length > 1) {
+        group.hidden = false;
+        const names = members.map((x) => (deviceFor(x.entity_id) || {}).name || niceName(x));
+        group.textContent = "Group: " + names.join(" · "); group.title = group.textContent;
+      }
+    }
+
     _current(list) {
       if (!list.length) return null;
       const selectedDevice = this._selected && deviceFor(this._selected);
@@ -1463,11 +1608,13 @@
       // visiblePlayers = active minus long-paused
       // minus dismissed. Runs every 1 s tick, so timeouts apply without a state
       // update. Focus, stack, cap and badge all work off this filtered list.
-      const list = hass ? visiblePlayers(hass) : [];
+      const list = hass ? this._musicList(visiblePlayers(hass)) : [];
       const s = this._current(list);
       this.hidden = !s;                 // nothing playing/paused -> hide entirely
       if (!s) { this._panel = null; this._panelKey = ""; this._request++; return; }
       this._entity = s.entity_id;
+      this._el.wrap.dataset.entity = s.entity_id;
+      this._renderMusic(s);
       const a = s.attributes || {};
       const e = this._el;
 
@@ -1547,7 +1694,7 @@
       if (!hass) return;
       if (act === "more") { this._showAll = !this._showAll; this._render(); return; }
       // Focused player = from the VISIBLE list.
-      const s = entityId ? hass.states[entityId] : this._current(visiblePlayers(hass));
+      const s = entityId ? hass.states[entityId] : hass.states[this._entity] || this._current(this._musicList(visiblePlayers(hass)));
       if (!s) return;
       if (act === "dismiss") { if (!(deviceFor(s.entity_id) || {}).pinned) this._dismiss(s.entity_id); return; }
       const route = transportState(s, hass);
@@ -1670,7 +1817,7 @@
       const { media, title, artist, speaker } = presentation(st, this._hass);
       set(".title", title);
       set(".app", artist).hidden = !remoteTV(st, this._hass) || !artist;
-      set(".spk", remoteTV(st, this._hass) ? speaker : ((deviceFor(st.entity_id) || {}).name || niceName(st)) + (st.state === "paused" ? " · paused" : ""));
+      set(".spk", remoteTV(st, this._hass) ? speaker : ((deviceFor(st.entity_id) || {}).name || niceName(st)) + (pickedMusic(st) ? " · MA" : "") + (st.state === "paused" ? " · paused" : ""));
       set(".extra .artist", artist).hidden = remoteTV(st, this._hass) || !artist;
       n.title = `${niceName(st)}: ${artist ? artist + " – " : ""}${title} (click to focus)`;
       // artwork / placeholder
@@ -1701,7 +1848,7 @@
       const route = transportState(s, this._hass), external = externalSource(s, this._hass);
       renderModes(root, { ...route, _external: external });
       root.querySelectorAll(".remote-entry").forEach((b) => {
-        b.hidden = !remoteTV(s, this._hass);
+        b.hidden = !remoteFor(s);
         b.setAttribute("aria-expanded", String(this._entity === s.entity_id && this._panel === "remote"));
       });
       for (const act of ["prev", "next"]) {
@@ -1711,9 +1858,9 @@
       root.querySelectorAll('[data-act="playpause"]').forEach((b) => { b.disabled = !available(route); });
     }
 
-    _context(s = this._hass && this._hass.states[this._entity]) {
+    _context(s = this._hass && this._hass.states[this._entity], remote = false) {
       if (!s) return {};
-      const m = deviceFor(s.entity_id) || {};
+      const m = (remote ? remoteFor(s) : deviceFor(s.entity_id)) || {};
       const ma = this._hass.states[m.music_assistant_entity] || (isMA(s) ? s : null);
       return { m, ma, native: this._hass.states[m.native_entity],
         entry: m.music_assistant_config_entry_id || CFG.music_assistant_config_entry_id };
@@ -1721,11 +1868,18 @@
 
     _status(message = "") { this.shadowRoot.querySelector(".pane-status").textContent = message; }
 
+    _flash(button) {
+      button.classList.remove("pressed");
+      void button.offsetWidth;
+      button.classList.add("pressed");
+      setTimeout(() => button.classList.remove("pressed"), 180);
+    }
+
     /** All device writes require a button/slider gesture. Reads use callWS responses. */
     async _service(domain, service, data) {
       try {
         await this._hass.callService(domain, service, data);
-        this._status("Sent.");
+        this._status();
         return true;
       } catch (err) {
         this._status("Action failed. Check the connection and try again.");
@@ -1756,18 +1910,21 @@
       const { m, ma, entry } = this._context(s), root = this.shadowRoot;
       const tools = root.querySelector(".tools"), details = root.querySelector(".details");
       const tv = remoteTV(s, this._hass), canMusic = CFG.show_queue && !!ma && !tv;
-      tools.hidden = !(m.remote_entity && !tv) && !canMusic;
-      tools.querySelector('[data-pane="remote"]').hidden = !m.remote_entity || tv;
+      const rm = remoteFor(s);
+      tools.hidden = !canMusic;
+      tools.querySelector('[data-pane="remote"]').hidden = true;
       for (const pane of ["queue", "playlists"]) tools.querySelector(`[data-pane="${pane}"]`).hidden = !canMusic;
       tools.querySelectorAll("button").forEach((b) => b.setAttribute("aria-expanded", String(this._panel === b.dataset.pane)));
-      if ((this._panel === "remote" && !m.remote_entity) || (["queue", "playlists"].includes(this._panel) && !canMusic)) this._panel = null;
+      if ((this._panel === "remote" && !rm) || (["queue", "playlists"].includes(this._panel) && !canMusic)) this._panel = null;
       details.hidden = !this._panel;
-      const key = [m.native_entity || s.entity_id, this._panel, ma && ma.attributes.active_queue || "external", entry].join("|");
+      details.classList.toggle("remote-pane", this._panel === "remote");
+      this._el.wrap.classList.toggle("remote-open", this._panel === "remote");
+      const key = [this._panel === "remote" ? rm && rm.native_entity : s.entity_id, this._panel, ma && ma.attributes.active_queue || "external", entry].join("|");
       if (this._panelKey !== key) {
         this._panelKey = key; this._request++; this._busy = false; this._reading = false; this._lastRead = 0;
         details.replaceChildren(); this._status();
         if (this._panel) {
-          details.innerHTML = `<section class="pane"><div class="pane-actions"><h3></h3><button data-detail="close">Collapse</button></div><div class="pane-content"></div></section>`;
+          details.innerHTML = `<section class="pane"><div class="pane-actions"><h3></h3><button data-detail="close" class="pane-close" title="Collapse controls" aria-label="Collapse controls">${svg(ICON.up)}</button></div><div class="pane-content"></div></section>`;
           details.querySelector("h3").textContent = { remote: "TV remote", queue: "Up next", playlists: "Playlists" }[this._panel];
           if (this._panel === "remote") this._buildRemote();
           else this._loadPane();
@@ -1783,27 +1940,33 @@
 
     _buildRemote() {
       const body = this.shadowRoot.querySelector(".pane-content");
+      const iconButton = (attr, value, icon, label, cls = "") => `<button ${attr}="${value}" class="icon-button ${cls}" aria-label="${label}" title="${label}">${svg(ICON[icon])}</button>`;
       body.innerHTML = `
+        <div class="remote-toolbar" role="group" aria-label="TV shortcuts">
+          ${iconButton("data-command", "menu", "back", "Back")}
+          ${iconButton("data-command", "home", "home", "Home (leave current app)")}
+          ${iconButton("data-command", "top_menu", "topMenu", "Top menu")}
+          ${iconButton("data-detail", "tv-playpause", "pause", "Play or pause TV")}
+        </div>
         <div class="dpad" role="group" aria-label="Navigation">
-          <button data-command="up" aria-label="Up">↑</button>
-          <button data-command="left" aria-label="Left">←</button><button data-command="select" class="primary">Select</button><button data-command="right" aria-label="Right">→</button>
-          <button data-command="down" aria-label="Down">↓</button>
+          ${iconButton("data-command", "up", "up", "Up")}
+          ${iconButton("data-command", "left", "left", "Left")}
+          <button data-command="select" class="dpad-ok" aria-label="Select" title="Select">OK</button>
+          ${iconButton("data-command", "right", "right", "Right")}
+          ${iconButton("data-command", "down", "down", "Down")}
         </div>
-        <div class="pane-actions">
-          <button data-command="menu">Back</button><button data-command="home">Home</button><button data-command="top_menu">Top menu</button>
-          <button data-detail="tv-playpause">Play / pause</button>
-          <button data-detail="wake">Wake</button><button data-detail="sleep">Sleep</button>
+        <div class="remote-extra" role="group" aria-label="App channel controls"></div>
+        <div class="app-row"><select class="apps" aria-label="Apple TV app" title="Choose Apple TV app"></select>
+          ${iconButton("data-detail", "launch", "launch", "Open selected app")}</div>
+        <div class="power-row" role="group" aria-label="TV power">
+          ${iconButton("data-detail", "wake", "power", "Wake Apple TV")}<span>Power</span>${iconButton("data-detail", "sleep", "sleep", "Sleep Apple TV")}
         </div>
-        <div class="pane-actions remote-extra"></div>
-        <label>App<select class="apps" aria-label="Apple TV app"></select></label>
-        <button data-detail="launch">Open app</button>
-        <div class="keyboard" hidden><label>Type on TV<input type="text" autocomplete="off" aria-label="Text for Apple TV"></label>
-          <div class="pane-actions"><button data-detail="type">Send text</button><button data-detail="clear-text">Clear TV text</button></div></div>
-        <p class="pane-note">Volume below controls the configured speaker. Home leaves the current app.</p>`;
+        <div class="keyboard" hidden><input type="text" autocomplete="off" placeholder="Type on TV" aria-label="Text for Apple TV">
+          <div class="pane-actions"><button data-detail="type" title="Replace text in the TV field">Send text</button><button data-detail="clear-text" title="Clear TV field">Clear</button></div></div>`;
     }
 
     _updateRemote() {
-      const { m, native } = this._context(), root = this.shadowRoot;
+      const { m, native } = this._context(undefined, true), root = this.shadowRoot;
       const online = available(native), connected = available(this._hass.states[m.remote_entity]) && this._hass.states[m.remote_entity].state === "on";
       root.querySelectorAll("[data-command]").forEach((b) => { b.disabled = !connected; });
       for (const act of ["tv-playpause", "launch", "sleep"]) root.querySelector(`[data-detail="${act}"]`).disabled = !online;
@@ -1815,7 +1978,7 @@
         select.replaceChildren();
         for (const source of sources) { const o = document.createElement("option"); o.value = source; o.textContent = source; select.appendChild(o); }
         if (sources.includes(previous)) select.value = previous;
-        else if (native && sources.includes(native.attributes.source)) select.value = native.attributes.source;
+        else if (native && sources.includes(native.attributes.app_name || native.attributes.source)) select.value = native.attributes.app_name || native.attributes.source;
         else { const o = document.createElement("option"); o.value = ""; o.textContent = "Choose an app"; select.prepend(o); select.value = ""; }
         select.dataset.sources = signature;
       }
@@ -1829,14 +1992,17 @@
       const sig = JSON.stringify(commands);
       if (extra.dataset.commands !== sig) {
         extra.replaceChildren();
-        for (const c of commands) { const b = document.createElement("button"); b.dataset.command = c.command; b.textContent = c.label; b.disabled = !connected; extra.appendChild(b); }
+        for (const c of commands) { const b = document.createElement("button"); b.dataset.command = c.command; b.textContent = c.label; b.title = c.label; b.setAttribute("aria-label", c.label); b.disabled = !connected; extra.appendChild(b); }
         extra.dataset.commands = sig;
       }
+      const play = root.querySelector('[data-detail="tv-playpause"]');
+      play.innerHTML = svg(native && native.state === "playing" ? ICON.pause : ICON.play);
       for (const b of extra.querySelectorAll("[data-command]")) {
         const c = commands.find((x) => x.command === b.dataset.command);
-        b.hidden = !!(c.app_id && (!native || native.attributes.app_id !== c.app_id));
+        b.hidden = !!(c.app_id && (!native || ["off", "standby"].includes(native.state) || native.attributes.app_id !== c.app_id));
         b.disabled = !connected || b.hidden;
       }
+      extra.hidden = ![...extra.children].some((b) => !b.hidden);
     }
 
     _loadPane() { return withCfg(this, () => this._loadPaneNow()); }
@@ -1932,7 +2098,7 @@
       const { ma } = this._context(), label = document.createElement("label"); label.textContent = "Move music to";
       const select = document.createElement("select"); select.className = "transfer"; select.setAttribute("aria-label", "Move music to speaker");
       const empty = document.createElement("option"); empty.value = ""; empty.textContent = "Choose speaker"; select.appendChild(empty);
-      for (const dest of Object.values(this._hass.states).filter((x) => x.entity_id.startsWith("media_player.") && isMA(x) && available(x) && x.entity_id !== ma.entity_id && x.attributes.mass_player_type !== "group" && allowed(x.entity_id))) {
+      for (const dest of Object.values(this._hass.states).filter((x) => x.entity_id.startsWith("media_player.") && isMA(x) && available(x) && !sameGroup(ma, x, this._hass) && !(deviceFor(x.entity_id) || {}).remote_entity && x.attributes.mass_player_type !== "group" && allowed(x.entity_id))) {
         const o = document.createElement("option"); o.value = dest.entity_id; o.textContent = niceName(dest); select.appendChild(o);
       }
       label.appendChild(select); content.appendChild(label);
@@ -1943,7 +2109,7 @@
 
     async _detailAction(button) {
       if (button.disabled || this._busy) return;
-      const act = button.dataset.detail, { m, ma, native } = this._context();
+      const act = button.dataset.detail, { m, ma, native } = this._context(undefined, this._panel === "remote");
       if (act === "close") { this._panel = null; this._panelKey = ""; this._render(); return; }
       if (act === "refresh") { this._lastRead = 0; this._loadPane(); return; }
       let domain, service, data;
@@ -1976,11 +2142,11 @@
         domain = "mass_queue"; service = button.dataset.service; data = { entity: ma.entity_id, queue_item_id: button.dataset.item };
       } else if (act === "transfer") {
         const id = this.shadowRoot.querySelector(".transfer").value, dest = this._hass.states[id];
-        if (!available(ma) || !queueActive(ma) || !available(dest) || !isMA(dest) || id === ma.entity_id) return;
+        if (!available(ma) || !queueActive(ma) || !available(dest) || !isMA(dest) || sameGroup(ma, dest, this._hass) || (deviceFor(id) || {}).remote_entity || dest.attributes.mass_player_type === "group" || !allowed(id)) return;
         domain = "music_assistant"; service = "transfer_queue"; data = { entity_id: id, source_player: ma.entity_id };
       } else return;
       const key = this._panelKey;
-      this._busy = true; button.disabled = true;
+      this._busy = true; button.disabled = true; this._flash(button);
       const ok = await this._service(domain, service, data);
       if (key !== this._panelKey) return;
       this._busy = false; button.disabled = false;

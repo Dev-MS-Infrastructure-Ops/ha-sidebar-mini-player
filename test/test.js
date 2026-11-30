@@ -174,7 +174,7 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
   await sleep(1100);
   const R = p.shadowRoot;
   const focusKids = [...R.querySelector(".focus").children].map((c) => c.className).filter((c) => c !== "dismiss"); // ignore the hover "x" (absolutely positioned)
-  check("L1 focused card order: controls, collapsible panes, volume", focusKids.join(",") === "row,controls,bar,tools,details,pane-status,vol", focusKids.join(","));
+  check("L1 focused card order: controls, collapsible panes, volume", focusKids.join(",") === "player-picker,row,controls,bar,music-group,tools,details,pane-status,vol", focusKids.join(","));
   check("L1 no pagination (no .dots/.cycle)", !R.querySelector(".dots, .cycle"));
   let minis = [...R.querySelectorAll(".mini")];
   check("L1 one collapsed card above focus (kitchen_2)", minis.length === 1 && minis[0].dataset.entity === "media_player.kitchen_2" && !R.querySelector(".stack").hidden);
@@ -1094,6 +1094,91 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     check("R8 missing programme falls back to foreground app", p._entity === tv.native_entity && $('.focus .title').textContent === "Spectrum TV");
     check("R8 rendering, opening and collapsing send no device commands", t.calls.length === 0);
     t.w.close();
+  }
+
+  // ---------- S: persistent MA selection, group safety and a shared always-reachable remote ----------
+  {
+    const tv = { name: "Lounge TV", native_entity: "media_player.example_tv", music_assistant_entity: "media_player.example_tv_ma", remote_entity: "remote.example_tv", pinned: true,
+      remote_commands: [{ label: "Ch-", command: "channel_down", app_id: "example.sports" }, { label: "Guide", command: "guide", app_id: "example.sports" }, { label: "Ch+", command: "channel_up", app_id: "example.sports" }] };
+    const beam = { name: "Beam", native_entity: "media_player.example_beam", music_assistant_entity: "media_player.example_beam_ma", remote_target: tv.native_entity };
+    const shelf = { name: "Bookshelf", native_entity: "media_player.example_shelf", music_assistant_entity: "media_player.example_shelf_ma" };
+    const kitchen = { name: "Kitchen", native_entity: "media_player.example_kitchen", music_assistant_entity: "media_player.example_kitchen_ma" };
+    const frame = { name: "Frame", native_entity: "media_player.example_frame", music_assistant_entity: "media_player.example_frame_ma" };
+    const maps = [tv, shelf, beam, kitchen, frame], players = maps.slice(1).map((m) => m.music_assistant_entity);
+    const fake = (entity_id, state, attributes = {}) => ({ entity_id, state, attributes, last_changed: new Date().toISOString() });
+    const states = { [tv.native_entity]: fake(tv.native_entity, "off", { source_list: ["Spectrum TV", "Music"], app_name: "Spectrum TV", app_id: "example.sports" }), [tv.remote_entity]: fake(tv.remote_entity, "on") };
+    for (const m of maps.slice(1)) {
+      states[m.native_entity] = fake(m.native_entity, "playing", { friendly_name: m.name + " native", media_title: "Native copy", volume_level: .2, supported_features: 12 });
+      states[m.music_assistant_entity] = fake(m.music_assistant_entity, m === kitchen || m === frame ? "idle" : "playing", { friendly_name: m.name + " MA", media_title: m.name + " MA track", mass_player_type: m === beam ? "unknown" : "player", app_id: "music_assistant", active_queue: m === shelf || m === beam ? "shared-queue" : m.name + "-queue", supported_features: 8323007 });
+    }
+    const members = [shelf.music_assistant_entity, beam.music_assistant_entity, "media_player.example_unmapped_member"];
+    states[shelf.music_assistant_entity].attributes.group_members = members;
+    states[beam.music_assistant_entity].attributes.group_members = members;
+    states[members[2]] = fake(members[2], "playing", { friendly_name: "Extra speaker", mass_player_type: "player", active_queue: "shared-queue" });
+    const config = { device_mappings: maps, music_players: players, show_shuffle: true, show_repeat: true, music_assistant_config_entry_id: "example-ma" };
+    const t = setup(real2026("light"), FIXTURE, () => {}, { states, config }); await sleep(70);
+    const p = t.sb.shadowRoot.querySelector("sidebar-mini-player"), $ = (sel) => p.shadowRoot.querySelector(sel), sent = () => t.calls.map(([domain, service, data]) => ({ domain, service, data: JSON.parse(data) }));
+    const tick = () => p.update({ ...t.hass, states: { ...t.states } }, false), click = (sel) => $(sel).click();
+    tick();
+    check("S1 one MA music card plus pinned off-TV, group copies suppressed", p._entity === shelf.music_assistant_entity && p._miniNodes.size === 1 && p._miniNodes.has(tv.native_entity));
+    check("S1 music metadata and volume use exact MA and native IDs", $('.focus .title').textContent === "Bookshelf MA track" && p._volEntity === shelf.native_entity && $('.focus').dataset.entity === shelf.music_assistant_entity);
+    check("S2 picker lists four mapped MA identities, excluding TV", [...$('.player-options').children].map((b) => b.dataset.player).join() === players.join());
+    check("S2 group display includes unmapped member", !$('.music-group').hidden && $('.music-group').textContent.includes("Extra speaker") && $('.music-group').textContent.includes("Beam"));
+    click(`[data-player="${beam.music_assistant_entity}"]`);
+    check("S3 picking Beam is UI only and persists exact entity", p._entity === beam.music_assistant_entity && t.calls.length === 0 && t.w.localStorage.getItem("sidebar-mini-player-music-player") === beam.music_assistant_entity && $('.player-picker').open === false);
+    check("S3 Beam music exposes shared remote without changing MA volume route", !$('.focus .controls .remote-entry').hidden && p._volEntity === beam.native_entity);
+    click('.focus [data-act="playpause"]'); await sleep(5);
+    check("S4 transport calls selected MA entity", sent().at(-1).data.entity_id === beam.music_assistant_entity);
+    click('.focus .controls .remote-entry');
+    check("S4 off-TV remote has circular D-pad, icon labels and compact app chooser", !!$('.dpad-ok') && [...$('.remote-toolbar').children].every((b) => b.title && b.getAttribute('aria-label') && b.querySelector('svg')) && !!$('.apps') && !$('.pane-note'));
+    for (const [sel, service, entity] of [['[data-command="home"]', 'send_command', tv.remote_entity], ['[data-detail="wake"]', 'turn_on', tv.native_entity], ['[data-detail="sleep"]', 'turn_off', tv.native_entity]]) {
+      click(sel); await sleep(5); check("S5 shared remote routes " + service + " to TV identity", sent().at(-1).service === service && sent().at(-1).data.entity_id === entity);
+    }
+    check("S5 success has flash and no Sent line", $('.pane-status').textContent === "" && $('[data-detail="sleep"]').classList.contains('pressed'));
+    $('.apps').value = 'Music'; click('[data-detail="launch"]'); await sleep(5);
+    check("S5 app chooser while TV off uses native source list", sent().at(-1).service === 'select_source' && sent().at(-1).data.entity_id === tv.native_entity && sent().at(-1).data.source === 'Music');
+    click('[data-detail="close"]');
+    check("S6 chevron collapses remote back to selected Beam MA card", $('.details').hidden && p._entity === beam.music_assistant_entity && !$('.focus .controls .remote-entry').hidden);
+    const reads = [];
+    t.hass.callWS = async (msg) => { reads.push(msg); return { response: msg.service === 'get_queue' ? { [p._entity]: { current_index: 0, items: 4 } } : msg.service === 'get_library' ? { items: [{ name: 'Recent example', uri: 'library://playlist/example' }] } : { [p._entity]: [{ queue_item_id: 'next-id', media_title: 'Next song' }] } }; };
+    tick(); click('[data-pane="queue"]'); await sleep(15);
+    check("S7 queue reads selected MA identity", reads.at(-1).service_data.entity === beam.music_assistant_entity);
+    const destinations = [...$('.transfer').options].map((o) => o.value);
+    check("S7 transfer omits same-group, shared queue, TV and self", !destinations.includes(shelf.music_assistant_entity) && !destinations.includes(members[2]) && !destinations.includes(tv.music_assistant_entity) && !destinations.includes(beam.music_assistant_entity) && destinations.includes(kitchen.music_assistant_entity));
+    // Group membership can change after the destination list was rendered.
+    $('.transfer').value = kitchen.music_assistant_entity;
+    t.states[kitchen.music_assistant_entity].attributes.active_queue = 'shared-queue';
+    const before = t.calls.length; click('[data-detail="transfer"]'); await sleep(5);
+    check("S8 transfer rechecks current group on press", t.calls.length === before);
+    t.states[kitchen.music_assistant_entity].attributes.active_queue = 'kitchen-queue';
+    click('[data-detail="transfer"]'); await sleep(10);
+    check("S8 transfer uses selected MA source and distinct destination", sent().at(-1).data.source_player === beam.music_assistant_entity && sent().at(-1).data.entity_id === kitchen.music_assistant_entity);
+    click('[data-pane="playlists"]'); await sleep(10);
+    click('[data-detail="playlist"]'); await sleep(10);
+    check("S9 playlist writes use selected MA player", sent().at(-1).domain === 'music_assistant' && sent().at(-1).data.entity_id === beam.music_assistant_entity);
+    click(`[data-player="${kitchen.music_assistant_entity}"]`);
+    check("S9 idle MA player stays selected and exposes music panes", p._entity === kitchen.music_assistant_entity && !$('[data-pane="playlists"]').hidden);
+    t.states[kitchen.music_assistant_entity].state = 'unavailable'; tick();
+    check("S10 unavailable chosen MA does not silently switch or enable transport", p._entity === kitchen.music_assistant_entity && $('.focus [data-act="playpause"]').disabled);
+    t.states[kitchen.music_assistant_entity].state = 'idle'; tick();
+    t.states[kitchen.music_assistant_entity].attributes.active_queue = null; tick(); p._action('playpause'); await sleep(5);
+    check("S10 selected MA never falls back to native external transport", sent().at(-1).data.entity_id === kitchen.music_assistant_entity);
+    t.hass.callService = async () => { throw Error('Offline test'); }; tick();
+    p._action('playpause'); await sleep(5);
+    check("S11 service errors remain visible", $('.pane-status').textContent.includes('Action failed'));
+    check("S11 no stop, grouping or search control", !sent().some((x) => ['media_stop','join','unjoin'].includes(x.service)) && !p.shadowRoot.querySelector('[data-act="stop"]'));
+    const storage = { 'sidebar-mini-player-music-player': beam.music_assistant_entity };
+    t.w.close();
+    const reload = setup(real2026('light'), FIXTURE, () => {}, { states, config, storage }); await sleep(70);
+    const rp = reload.sb.shadowRoot.querySelector('sidebar-mini-player');
+    check("S12 browser reload restores Beam MA choice", rp._entity === beam.music_assistant_entity && rp._musicPlayer === beam.music_assistant_entity);
+    reload.w.close();
+    tv.volume_entity = beam.native_entity; tv.volume_source = "TV";
+    states[beam.native_entity].attributes.source = "TV";
+    const folded = setup(real2026('light'), FIXTURE, () => {}, { states, config, storage }); await sleep(70);
+    const fp = folded.sb.shadowRoot.querySelector('sidebar-mini-player');
+    check("S13 Beam on TV input falls back to another MA picker even with stale queue", fp._musicPlayer === shelf.music_assistant_entity && ![...fp._miniNodes.keys(), fp._entity].includes(beam.music_assistant_entity));
+    folded.w.close();
   }
 
   // ---------- P: packaging / loading routes ----------

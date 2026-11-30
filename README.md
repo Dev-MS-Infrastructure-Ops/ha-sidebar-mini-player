@@ -81,7 +81,7 @@ Add this to `configuration.yaml`:
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.3.1
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.0
 ```
 
 Restart Home Assistant, then refresh your browser. In the companion app, reset the frontend cache: see [Mobile](#mobile-and-the-ios-companion-app).
@@ -103,10 +103,10 @@ You can use both routes at once. The module notices it's already loaded and the 
    ```yaml
    frontend:
      extra_module_url:
-       - /local/ha-sidebar-mini-player.js?v=1.3.1
+       - /local/ha-sidebar-mini-player.js?v=1.4.0
    ```
 
-   Or add `/local/ha-sidebar-mini-player.js?v=1.3.1` as a dashboard resource (JavaScript module).
+   Or add `/local/ha-sidebar-mini-player.js?v=1.4.0` as a dashboard resource (JavaScript module).
 4. Restart Home Assistant and refresh the browser.
 
 **Uninstall:** remove the line or resource, restart, refresh, and delete the file. The player creates no entities, helpers or storage in Home Assistant.
@@ -129,7 +129,7 @@ window.sidebarMiniPlayerConfig = {
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.3.1
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.0
     - /local/sidebar-mini-player-config.js?v=1
 ```
 
@@ -352,3 +352,13 @@ The service schemas must support these orders and enqueue values; read failures 
 After deploying a fork, stop loading the HACS/Marketplace copy in both global modules
 and dashboard resources. Keep its files installed for rollback. The first-loaded-copy guard
 is intentional. A cache-busting query on the fork URL makes the updated module unambiguous.
+
+### MA player selection and shared remotes
+
+Set `music_players` to an ordered list of mapped non-TV MA entity IDs to use one persistent music card. Its player picker remembers an entity ID in this browser; choosing a player changes only the UI. Idle players remain selectable. The first available configured player is the initial choice. An unavailable selection stays visible with disabled controls. Volume uses that mapping's `volume_entity`, or its native entity.
+
+The music card shows HA's MA group membership and excludes group members, shared active queues and TV mappings from Move music destinations. Transfer checks membership again on press. No grouping action is provided.
+
+A speaker mapping can set `remote_target: "media_player.example_tv"` to expose the remote belonging to that native TV mapping, without routing the speaker's music transport to the TV. Its Remote entry remains available while the TV is idle/off. The TV mapping should remain pinned.
+
+The remote uses a circular D-pad, labeled Material icon shortcuts, channel rocker, compact app chooser and wake/sleep icons. Successful presses flash without a status row; errors remain visible. App commands and keyboard retain their source/focus guards. Additional icons are from [Pictogrammers Material Design Icons](https://github.com/Templarian/MaterialDesign) under [Apache-2.0](https://github.com/Templarian/MaterialDesign/blob/master/LICENSE).
