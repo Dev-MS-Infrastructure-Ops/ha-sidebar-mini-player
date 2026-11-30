@@ -81,7 +81,7 @@ Add this to `configuration.yaml`:
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.3.0
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.3.1
 ```
 
 Restart Home Assistant, then refresh your browser. In the companion app, reset the frontend cache: see [Mobile](#mobile-and-the-ios-companion-app).
@@ -103,10 +103,10 @@ You can use both routes at once. The module notices it's already loaded and the 
    ```yaml
    frontend:
      extra_module_url:
-       - /local/ha-sidebar-mini-player.js?v=1.3.0
+       - /local/ha-sidebar-mini-player.js?v=1.3.1
    ```
 
-   Or add `/local/ha-sidebar-mini-player.js?v=1.3.0` as a dashboard resource (JavaScript module).
+   Or add `/local/ha-sidebar-mini-player.js?v=1.3.1` as a dashboard resource (JavaScript module).
 4. Restart Home Assistant and refresh the browser.
 
 **Uninstall:** remove the line or resource, restart, refresh, and delete the file. The player creates no entities, helpers or storage in Home Assistant.
@@ -129,7 +129,7 @@ window.sidebarMiniPlayerConfig = {
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.3.0
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.3.1
     - /local/sidebar-mini-player-config.js?v=1
 ```
 
@@ -294,8 +294,7 @@ Released under the [MIT License](LICENSE). Not affiliated with or endorsed by Ho
 Keep local device identifiers in your own `/config/www/sidebar-mini-player-config.js`, outside this repository.
 Load that settings module with `frontend.extra_module_url`, followed by this player module.
 Mappings accept `native_entity`, `music_assistant_entity`, `name`, `pinned`, `volume_entity`,
-`remote_entity`, `keyboard_sensor`, `keyboard_config_entry_id`, `music_assistant_config_entry_id`
-and optional `remote_commands: [{label, command, app_id?}]`. Each native/MA entity can belong to only one mapping.
+`remote_entity`, `keyboard_sensor`, `keyboard_config_entry_id`, `music_assistant_config_entry_id`, `volume_source`, `volume_name` and optional `remote_commands: [{label, command, app_id?}]`. Each native/MA entity can belong to only one mapping.
 `remote_commands` is an extension slot for commands verified for your own device, not an app automation API. Optional `app_id` limits a command to that native foreground app.
 
 Example with **made-up** entities and config-entry placeholders:
@@ -311,6 +310,8 @@ window.sidebarMiniPlayerConfig = {
     keyboard_sensor: "binary_sensor.lounge_tv_keyboard_focus",
     keyboard_config_entry_id: "YOUR_APPLE_TV_CONFIG_ENTRY",
     volume_entity: "media_player.lounge_speaker",
+    volume_source: "TV", // Exact native input value to fold this speaker into the TV
+    volume_name: "Lounge soundbar",
     pinned: true,
   }],
 };
@@ -323,7 +324,14 @@ never offers MA Stop. Unrelated rooms playing the same title stay separate.
 Pinned devices survive idle/off and page reloads; include/exclude still apply.
 With no mappings, legacy automatic deduplication remains available for existing users.
 
-The Remote button expands/collapses in place. Navigation uses `remote.send_command`;
+Set `volume_source` to the speaker's exact native source value to fold its mapped
+card into the TV while that input is selected. `volume_name` labels the combined
+speaker line. Other sources retain a separate music card. TV programme, app and
+artwork come from the native entity. Active/paused TVs and foreground apps take
+automatic focus; clicking another card keeps your explicit selection.
+
+Compact and mini TV cards expose Remote directly. External TV cards hide music
+panes; music cards keep queues, playlists and transfer. The Remote button expands/collapses in place. Navigation uses `remote.send_command`;
 app names come from the native `source_list`. Wake/sleep use native media-player power,
 not remote connection on/off. Keyboard text entry appears only while its focus sensor
 is on. Volume uses the explicit `volume_entity` when configured.

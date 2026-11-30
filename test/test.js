@@ -771,7 +771,7 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
       c.t.w.close();
       c = await open({ show_shuffle: true, show_repeat: true });
       setAttrs(c.t, "media_player.office", { supported_features: SH | RP | 1, shuffle: true, repeat: "all" }); await sleep(1200);
-      const kids = [...focus(c).children].map((n) => n.dataset.act);
+      const kids = [...focus(c).children].filter((n) => n.dataset.act).map((n) => n.dataset.act);
       check("C13 order: shuffle, prev, playpause, next, repeat", kids.join(",") === "shuffle,prev,playpause,next,repeat", kids.join(","));
       check("C13 both visible + active (on) for supporting player", !btn(c, "shuffle").hidden && !btn(c, "repeat").hidden && btn(c, "shuffle").classList.contains("on") && btn(c, "repeat").classList.contains("on"));
       btn(c, "shuffle").click(); await sleep(50);
@@ -955,7 +955,7 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     t.states[map.native_entity] = nativeState; tick();
     const before = t.calls.length; p._action("next"); p._action("shuffle");
     check("M3 suppressed external actions also guarded programmatically", before === t.calls.length);
-    click('[data-pane="remote"]');
+    click('.focus [data-pane="remote"]');
     check("M4 remote expands in place and keyboard starts hidden", !$(".details").hidden && $(".keyboard").hidden);
     for (const command of ["up", "down", "left", "right", "select", "menu", "home", "top_menu"]) {
       click(`[data-command="${command}"]`); await sleep(5);
@@ -983,7 +983,7 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     const keyboardCalls = t.calls.length; click('[data-detail="type"]'); await sleep(5);
     check("M6 stale keyboard button cannot send after focus loss", $(".keyboard").hidden && t.calls.length === keyboardCalls);
     click('[data-detail="close"]');
-    check("M7 remote collapses to normal card", $(".details").hidden && $('[data-pane="remote"]').getAttribute("aria-expanded") === "false");
+    check("M7 remote collapses to normal card", $(".details").hidden && $('.focus [data-pane="remote"]').getAttribute("aria-expanded") === "false");
     t.states[map.music_assistant_entity].state = "idle"; tick(); p._selected = map.native_entity; tick();
     check("M7 never-played idle device remains pinned", p._entity === map.native_entity && !p.hidden);
     p._action("dismiss"); check("M7 pinned device cannot be lost by dismissal", !p.hidden && p._entity === map.native_entity);
@@ -1002,7 +1002,9 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
       ] } };
     };
     tick(); click('[data-pane="queue"]'); await sleep(15);
-    check("M8 external source offers no transfer or queue mutation", reads.length === 0 && !$(".transfer") && $(".pane-content").textContent.includes("external app"));
+    check("M8 external source offers no transfer or queue mutation", reads.length === 0 && !$(".transfer") && $(".details").hidden && $('[data-pane="queue"]').hidden);
+    t.states[map.music_assistant_entity].attributes.active_queue = "example-queue";
+    t.states[map.music_assistant_entity].state = "playing"; tick();
     click('[data-pane="playlists"]'); await sleep(15);
     check("M9 playlists use verified recent/top ordering", reads.length === 2 && reads.every((x) => x.return_response && x.service_data.media_type === "playlist" && x.service_data.config_entry_id === "example-ma-entry") && reads.map((x) => x.service_data.order_by).join() === "last_played_desc,play_count_desc");
     check("M9 playlist title is text, not executable HTML", !$(".pane-content img") && $(".pane-content").textContent.includes("<img"));
@@ -1027,7 +1029,7 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     failRead = false; click('[data-detail="refresh"]'); await sleep(10);
     check("M12 retry restores queue", !!$(".transfer"));
     let release; deferRead = new Promise((r) => { release = r; });
-    click('[data-detail="refresh"]'); click('[data-pane="remote"]');
+    click('[data-detail="refresh"]'); click('.focus [data-pane="remote"]');
     release({ response: { [map.music_assistant_entity]: { current_index: 0 } } }); await sleep(15);
     check("M13 late queue response cannot overwrite remote", !!$(".dpad") && !$(".transfer"));
     check("M13 no writes caused by rendering/reads", sent().every((x) => !["get_library", "get_queue", "get_queue_items"].includes(x.service)));
@@ -1038,6 +1040,60 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     await sleep(50);
     check("M14 duplicate and malformed mappings rejected", invalid.w.sidebarMiniPlayer.config.device_mappings.length === 1 && warnings.length === 2);
     invalid.w.close();
+  }
+
+  // ---------- R: TV + speaker input, native programme, automatic and manual focus ----------
+  {
+    const tv = { name: "Lounge TV", native_entity: "media_player.example_tv", music_assistant_entity: "media_player.example_tv_ma",
+      remote_entity: "remote.example_tv", volume_entity: "media_player.example_beam", volume_source: "TV", volume_name: "Beam Ultra", pinned: true,
+      remote_commands: [{ label: "Ch-", command: "channel_down", app_id: "example.sports" }, { label: "Guide", command: "guide", app_id: "example.sports" }, { label: "Ch+", command: "channel_up", app_id: "example.sports" }] };
+    const beam = { name: "Beam Ultra", native_entity: "media_player.example_beam", music_assistant_entity: "media_player.example_beam_ma" };
+    const shelf = { name: "Lounge Bookshelf", native_entity: "media_player.example_shelf" };
+    const fake = (entity_id, state, attributes = {}, age = 0) => ({ entity_id, state, attributes, last_changed: new Date(Date.now() - age).toISOString() });
+    const states = {
+      [tv.native_entity]: fake(tv.native_entity, "playing", { media_title: "NFL Football", app_name: "Spectrum TV", app_id: "example.sports", entity_picture: "/tv-art.jpg" }, 10000),
+      [tv.music_assistant_entity]: fake(tv.music_assistant_entity, "playing", { mass_player_type: "player", active_queue: null, media_title: "Stale MA title" }),
+      [beam.native_entity]: fake(beam.native_entity, "playing", { source: "TV", media_title: "TV", volume_level: .25, supported_features: 12 }),
+      [beam.music_assistant_entity]: fake(beam.music_assistant_entity, "playing", { mass_player_type: "player", active_queue: null, media_title: "TV" }),
+      [shelf.native_entity]: fake(shelf.native_entity, "paused", { media_title: "I Wish I Knew", media_artist: "Bill Evans" }, 20000),
+      [tv.remote_entity]: fake(tv.remote_entity, "on"),
+    };
+    const t = setup(real2026("light"), FIXTURE, () => {}, { states, config: { device_mappings: [tv, beam, shelf] } });
+    await sleep(60);
+    const p = t.sb.shadowRoot.querySelector("sidebar-mini-player"), $ = (sel) => p.shadowRoot.querySelector(sel);
+    const tick = () => p.update({ ...t.hass, states: { ...t.states } }, false);
+    tick();
+    check("R1 newest Beam TV input folds into two-card presentation", p._miniNodes.size === 1 && p._entity === tv.native_entity && p._miniNodes.has(shelf.native_entity));
+    check("R2 native programme, foreground app and combined speaker", $('.focus .title').textContent === "NFL Football" && $('.focus .artist').textContent === "Spectrum TV" && $('.focus .spk').textContent === "Lounge TV · Beam Ultra");
+    check("R2 artwork uses native TV, not MA", $('.focus img').src.endsWith('/tv-art.jpg'));
+    check("R3 compact remote entry and native Beam volume; no music panes", !$('.focus .controls .remote-entry').hidden && p._volEntity === beam.native_entity && $('[data-pane="queue"]').hidden && $('[data-pane="playlists"]').hidden);
+    $('.focus .controls .remote-entry').click();
+    check("R4 remote opens Spectrum row without a device call", !!$('.dpad') && !$('.remote-extra [data-command="guide"]').hidden && t.calls.length === 0);
+    $('[data-detail="close"]').click();
+    check("R4 collapse returns to compact Remote", $('.details').hidden && !$('.focus .controls .remote-entry').hidden);
+    p._miniNodes.get(shelf.native_entity).querySelector('.mtext').click(); tick();
+    check("R5 explicit music focus survives active TV priority", p._entity === shelf.native_entity);
+    const miniTV = p._miniNodes.get(tv.native_entity);
+    check("R5 mini TV has visible Remote entry", !!miniTV && !miniTV.querySelector('.mrow .remote-entry').hidden);
+    miniTV.querySelector('.mrow .remote-entry').click();
+    check("R5 mini Remote focuses correct TV and expands locally", p._entity === tv.native_entity && !!$('.dpad') && t.calls.length === 0);
+    $('[data-detail="close"]').click();
+    t.states[beam.native_entity].attributes.source = "Spotify";
+    t.states[beam.native_entity].attributes.media_title = "Music on Beam";
+    tick();
+    check("R6 Beam music returns its own card without taking TV focus", p._miniNodes.size === 2 && p._miniNodes.has(beam.native_entity) && p._entity === tv.native_entity && $('.focus .spk').textContent === "Lounge TV");
+    p._miniNodes.get(beam.native_entity).querySelector('.mtext').click();
+    check("R6 Beam music retains playlist/queue controls", p._entity === beam.native_entity && !$('[data-pane="queue"]').hidden && !$('[data-pane="playlists"]').hidden);
+    p._selected = null; t.states[tv.native_entity].state = "paused"; tick();
+    check("R7 paused TV has automatic priority over playing music", p._entity === tv.native_entity);
+    t.states[tv.native_entity].state = "idle"; tick();
+    check("R7 foreground app keeps idle TV priority even with visible MA copy", [tv.native_entity, tv.music_assistant_entity].includes(p._entity) && $('.focus .title').textContent === "NFL Football" && !$('.focus .remote-entry').hidden);
+    t.states[tv.native_entity].state = "off"; t.states[tv.music_assistant_entity].state = "idle"; tick();
+    check("R7 off TV remains reachable but yields focus to music", p._entity === beam.native_entity && p._miniNodes.has(tv.native_entity));
+    t.states[tv.native_entity].state = "playing"; t.states[tv.native_entity].attributes.media_title = ""; tick();
+    check("R8 missing programme falls back to foreground app", p._entity === tv.native_entity && $('.focus .title').textContent === "Spectrum TV");
+    check("R8 rendering, opening and collapsing send no device commands", t.calls.length === 0);
+    t.w.close();
   }
 
   // ---------- P: packaging / loading routes ----------

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-11-29
+
+- Fold a configured speaker's TV input into its TV card, using native programme/app metadata.
+- Prioritize active TVs unless another card is selected; expose a compact remote entry on focused and mini TV cards.
+- Keep music panes on music cards and place app-specific commands beside navigation.
+
 ## [1.3.0] - 2026-11-29
 
 ### Added
