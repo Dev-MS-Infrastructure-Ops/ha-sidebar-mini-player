@@ -116,7 +116,7 @@
 
   /** Custom element tag + version (keep VERSION in sync with package.json and CHANGELOG.md). */
   const TAG = "sidebar-mini-player";
-  const VERSION = "1.4.1";
+  const VERSION = "1.4.2";
 
   // Loaded twice (e.g. extra_module_url AND a dashboard resource, or two
   // different URLs) -> the second copy does nothing.
@@ -661,6 +661,7 @@
     volHigh: "M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z",
     volOff: "M12,4L9.91,6.09L12,8.18M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L16.25,17.53C15.58,18.04 14.83,18.46 14,18.7V20.77C15.38,20.45 16.63,19.82 17.68,18.96L19.73,21L21,19.73L12,10.73M19,12C19,12.94 18.8,13.82 18.46,14.64L19.97,16.15C20.62,14.91 21,13.5 21,12C21,7.72 18,4.14 14,3.23V5.29C16.89,6.15 19,8.83 19,12M16.5,12C16.5,10.23 15.5,8.71 14,7.97V10.18L16.45,12.63C16.5,12.43 16.5,12.21 16.5,12Z",
     tv: "M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z",
+    minimize: "M6,19H18V17H6V19Z", // Material minimize
     close: "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z", // dismiss "x"
     queue: "M3,10H13V12H3V10M3,6H13V8H3V6M3,14H13V16H3V14M15,6V18L23,12L15,6Z",
     playlist: "M3,6H15V8H3V6M3,10H15V12H3V10M3,14H11V16H3V14M17,10V16.18C16.69,16.07 16.35,16 16,16A3,3 0 0,0 13,19A3,3 0 0,0 16,22A3,3 0 0,0 19,19V12H22V10H17Z",
@@ -732,6 +733,8 @@
       try { this._musicPlayer = localStorage.getItem("sidebar-mini-player-music-player"); } catch (_) { /* Browser storage is optional. */ }
       this._volumeMode = "device";
       try { const mode = localStorage.getItem("sidebar-mini-player-volume-mode"); if (["device", "group", "all"].includes(mode)) this._volumeMode = mode; } catch (_) { /* Session choice still works. */ }
+      this._minimized = false;
+      try { this._minimized = localStorage.getItem("sidebar-mini-player-minimized") === "true"; } catch (_) { /* Session choice still works. */ }
       this._selected = null;   // entity_id the user clicked to focus (null = auto: most recent playing)
       this._lastPic = null;    // avoid resetting <img src> every tick
       this._collapsed = false;
@@ -1149,6 +1152,19 @@
           }
           :host([collapsed]) .volume-modes, :host([collapsed]) .volume-bank { display: none; }
 
+          /* Whole-card minimization is a browser preference, separate from the remote pane. */
+          .minimize { flex: 0 0 32px; align-self: flex-start; }
+          .wrap .dismiss { right: 37px; }
+          :host(:not([collapsed])) .wrap.minimized { padding: 5px 8px; cursor: pointer; }
+          :host(:not([collapsed])) .minimized > :not(.row),
+          :host(:not([collapsed])) .minimized .artist,
+          :host(:not([collapsed])) .minimized .overlay { display: none !important; }
+          :host(:not([collapsed])) .minimized .art { flex-basis: 30px; width: 30px; height: 30px; border-radius: 5px; }
+          :host(:not([collapsed])) .minimized .art .ph { width: 18px; height: 18px; }
+          :host(:not([collapsed])) .minimized .title { font-size: 12px; }
+          :host(:not([collapsed])) .minimized .spk { display: block; }
+          :host(:not([collapsed])) .minimized .row:focus-visible { outline: 2px solid var(--smp-accent); outline-offset: 2px; border-radius: 4px; }
+          :host([collapsed]) .minimize { display: none; }
         </style>
         <div class="stack" hidden>
           <button class="more" data-act="more" hidden></button>
@@ -1170,6 +1186,7 @@
               <div class="artist"></div>
               <div class="spk"></div>
             </div>
+            <button class="minimize" data-minimize title="Minimize" aria-label="Minimize">${svg(ICON.minimize)}</button>
           </div>
           <div class="controls">
             <button class="remote-entry" data-pane="remote" hidden aria-expanded="false" title="TV remote" aria-label="TV remote">${svg(ICON.remote)}</button>
@@ -1200,7 +1217,7 @@
       // .title/.art/... never match).
       const $ = (sel) => this.shadowRoot.querySelector(".focus " + sel);
       this._el = {
-        wrap: this.shadowRoot.querySelector(".focus"),
+        wrap: this.shadowRoot.querySelector(".focus"), row: $(".row"), minimize: $(".minimize"),
         img: $(".art img"), ph: $(".art .ph"), badge: $(".art .badge"), title: $(".title"),
         artist: $(".artist"), spk: $(".spk"), bar: $(".bar"), barFill: $(".bar > div"),
         ppButtons: this.shadowRoot.querySelectorAll('.focus [data-act="playpause"]'),
@@ -1228,6 +1245,11 @@
       this._el.img.addEventListener("error", () => { this._el.img.hidden = true; this._el.ph.hidden = false; });
       // Swipe right to dismiss the FOCUSED card.
       // _suppressClickUntil swallows the click a browser fires at the end of a swipe.
+      this._el.row.addEventListener("keydown", (ev) => {
+        if (!this._collapsed && this._minimized && (ev.key === "Enter" || ev.key === " ")) {
+          ev.preventDefault(); ev.stopPropagation(); this._setMinimized(false);
+        }
+      });
       this._suppressClickUntil = 0;
       this._swipeHoldUntil = 0;    // _render() frozen until this time (during a swipe)
       this._wireSwipe(this._el.wrap, () => this._entity);
@@ -1240,6 +1262,13 @@
         // A swipe must never focus a card, open
         // more-info or press a button - swallow the click that ends a swipe.
         if (Date.now() < this._suppressClickUntil) { ev.stopPropagation(); ev.preventDefault(); return; }
+        // Restoring the slim row is local UI only; never trigger its artwork/transport actions.
+        if (!this._collapsed && this._minimized && ev.target.closest(".focus")) {
+          ev.stopPropagation(); this._setMinimized(false); return;
+        }
+        if (ev.target.closest("[data-minimize]")) {
+          ev.stopPropagation(); this._setMinimized(true); return;
+        }
         const playerButton = ev.target.closest("[data-player]");
         if (playerButton) {
           ev.stopPropagation();
@@ -1291,6 +1320,13 @@
         }
         if (ev.target.closest(".focus .art, .focus .text")) this._openMoreInfo();
       });
+    }
+
+    _setMinimized(value) {
+      this._minimized = value;
+      try { localStorage.setItem("sidebar-mini-player-minimized", String(value)); } catch (_) { /* Session choice still works. */ }
+      this._render();
+      (value ? this._el.row : this._el.minimize).focus();
     }
 
     /**
@@ -1872,6 +1908,16 @@
       if (!s) { this._panel = null; this._panelKey = ""; this._request++; return; }
       this._entity = s.entity_id;
       this._el.wrap.dataset.entity = s.entity_id;
+      this._el.wrap.classList.toggle("minimized", this._minimized);
+      const slim = this._minimized && !this._collapsed;
+      for (const [key, value] of Object.entries({ role: "button", tabindex: "0", "aria-label": "Restore player" })) {
+        if (slim) this._el.row.setAttribute(key, value); else this._el.row.removeAttribute(key);
+      }
+      this._el.minimize.innerHTML = svg(slim ? ICON.up : ICON.minimize);
+      this._el.minimize.title = slim ? "Restore player" : "Minimize";
+      this._el.minimize.setAttribute("aria-label", slim ? "Restore player" : "Minimize");
+      this._el.minimize.tabIndex = slim ? -1 : 0;
+      this._el.minimize.setAttribute("aria-hidden", String(slim));
       this._renderMusic(s);
       const a = s.attributes || {};
       const e = this._el;

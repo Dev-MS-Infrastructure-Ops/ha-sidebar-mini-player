@@ -1069,6 +1069,10 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     check("R3 compact remote entry and native Beam volume; no music panes", !$('.focus .controls .remote-entry').hidden && p._volEntity === beam.native_entity && $('[data-pane="queue"]').hidden && $('[data-pane="playlists"]').hidden);
     $('.focus .controls .remote-entry').click();
     check("R4 remote opens Spectrum row without a device call", !!$('.dpad') && !$('.remote-extra [data-command="guide"]').hidden && t.calls.length === 0);
+    $('.focus [data-minimize]').click();
+    check("R4 whole TV card minimizes with the remote still expanded", p._minimized && p._panel === 'remote' && $('.focus').classList.contains('minimized'));
+    $('.focus .row').click();
+    check("R4 restoring TV preserves full remote without a device call", !p._minimized && p._panel === 'remote' && !!$('.dpad') && t.calls.length === 0);
     $('[data-detail="close"]').click();
     check("R4 collapse returns to compact Remote", $('.details').hidden && !$('.focus .controls .remote-entry').hidden);
     p._miniNodes.get(shelf.native_entity).querySelector('.mtext').click(); tick();
@@ -1289,6 +1293,37 @@ function setup(layoutHtml, statesFile = FIXTURE, prep = null, opts = {}) {
     t.w.close();
     const reload = setup(real2026('light'), FIXTURE, () => {}, { states, config, storage: { 'sidebar-mini-player-volume-mode': 'all' } }); await sleep(70);
     check('Q9 reload restores volume mode', reload.sb.shadowRoot.querySelector('sidebar-mini-player')._volumeMode === 'all'); reload.w.close();
+  }
+
+  // ---------- N: whole focused card minimization (local UI only) ----------
+  {
+    const t = setup(real2026("light")); await sleep(70);
+    const p = t.sb.shadowRoot.querySelector("sidebar-mini-player"), $ = (sel) => p.shadowRoot.querySelector(sel);
+    p.update(t.hass, false);
+    check("N1 focused header exposes labelled Minimize", $('.focus .row [data-minimize]').getAttribute('aria-label') === 'Minimize');
+    $('[data-minimize]').click();
+    check("N2 whole-card minimum is remembered", $('.focus').classList.contains('minimized') && t.w.localStorage.getItem('sidebar-mini-player-minimized') === 'true');
+    check("N2 slim row is keyboard accessible", $('.focus .row').getAttribute('role') === 'button' && $('.focus .row').tabIndex === 0 && $('[data-minimize]').tabIndex === -1);
+    t.states[p._entity].attributes.media_title = 'Changed programme'; p.update({ ...t.hass, states: { ...t.states } }, false);
+    check("N3 programme updates keep whole-card minimum", p._minimized && $('.focus .title').textContent === 'Changed programme');
+    p._selected = 'media_player.kitchen_2'; p.update(t.hass, false);
+    check("N3 changing focused device cannot auto-expand", p._minimized && $('.focus').classList.contains('minimized') && p._entity === 'media_player.kitchen_2');
+    $('.focus .art').click();
+    check("N4 tapping row artwork restores without opening more-info", !p._minimized && $('.focus .row').getAttribute('role') === null && t.w.localStorage.getItem('sidebar-mini-player-minimized') === 'false');
+    $('[data-minimize]').click(); $('.focus .row').dispatchEvent(new t.w.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    check("N4 Space restores the full card", !p._minimized);
+    $('[data-minimize]').click(); $('.focus .row').dispatchEvent(new t.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    check("N4 Enter restores the full card", !p._minimized);
+    check("N5 no device commands from minimizing or restoring", t.calls.length === 0);
+    const states = t.states; t.w.close();
+    const reload = setup(real2026('light'), FIXTURE, () => {}, { states, storage: { 'sidebar-mini-player-minimized': 'true' } }); await sleep(70);
+    const rp = reload.sb.shadowRoot.querySelector('sidebar-mini-player'); rp.update(reload.hass, false);
+    check("N6 reload preserves minimized preference", rp._minimized && rp.shadowRoot.querySelector('.focus').classList.contains('minimized'));
+    rp.update(reload.hass, true);
+    check("N6 icon-only sidebar preserves preference and removes restore-row role", rp._minimized && rp.hasAttribute('collapsed') && !rp.shadowRoot.querySelector('.row').hasAttribute('role'));
+    rp.update(reload.hass, false);
+    check("N6 reopening sidebar stays minimized", rp._minimized && rp.shadowRoot.querySelector('.row').getAttribute('role') === 'button');
+    reload.w.close();
   }
 
   // ---------- P: packaging / loading routes ----------

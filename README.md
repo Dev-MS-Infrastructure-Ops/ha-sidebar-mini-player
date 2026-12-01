@@ -37,6 +37,7 @@
 - **Music Assistant aware.** When Music Assistant mirrors a speaker you already have, the duplicate native player is hidden, so each room shows once.
 - **Full mini controls.** Artwork, title, artist and speaker, previous / play-pause / next, a progress bar, a volume slider and mute. Volume only shows when the player supports it.
 - **Instant play/pause.** The button flips the moment you tap it, even when a speaker (AirPlay, for example) takes a few seconds to answer.
+- **Minimize the whole card.** The header’s Minimize icon folds the focused TV or music card into a slim row. Tap the row (or press Enter/Space) to restore it. This browser remembers the choice across reloads and programme changes; the remote’s own chevron still folds only the remote.
 - **Several players at once.** The most recent player gets the full card. Every other active player gets a slim card above it: tap to focus, hover to preview, and "+N more" when there are lots.
 - **Tidies itself up.** Paused players drop out after 5 minutes, which you can change.
 - **Swipe to dismiss.** Swipe a card to the right, on a phone, tablet or with the mouse, to hide it until that player changes state. There's also a small × on hover.
@@ -81,7 +82,7 @@ Add this to `configuration.yaml`:
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.1
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.2
 ```
 
 Restart Home Assistant, then refresh your browser. In the companion app, reset the frontend cache: see [Mobile](#mobile-and-the-ios-companion-app).
@@ -103,10 +104,10 @@ You can use both routes at once. The module notices it's already loaded and the 
    ```yaml
    frontend:
      extra_module_url:
-       - /local/ha-sidebar-mini-player.js?v=1.4.1
+       - /local/ha-sidebar-mini-player.js?v=1.4.2
    ```
 
-   Or add `/local/ha-sidebar-mini-player.js?v=1.4.1` as a dashboard resource (JavaScript module).
+   Or add `/local/ha-sidebar-mini-player.js?v=1.4.2` as a dashboard resource (JavaScript module).
 4. Restart Home Assistant and refresh the browser.
 
 **Uninstall:** remove the line or resource, restart, refresh, and delete the file. The player creates no entities, helpers or storage in Home Assistant.
@@ -129,7 +130,7 @@ window.sidebarMiniPlayerConfig = {
 ```yaml
 frontend:
   extra_module_url:
-    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.1
+    - /hacsfiles/ha-sidebar-mini-player/ha-sidebar-mini-player.js?v=1.4.2
     - /local/sidebar-mini-player-config.js?v=1
 ```
 
